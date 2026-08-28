@@ -1,0 +1,26 @@
+name: Pionex grid restarter
+on:
+  # GitHub schedule is best-effort (often delayed). For true ~5 min, also call
+  # workflow_dispatch from an external cron (cron-job.org) with a PAT.
+  schedule:
+    # Odd minutes avoid the :00/:05 pile-up; still ~every 5 minutes when the queue allows.
+    - cron: "3,8,13,18,23,28,33,38,43,48,53,58 * * * *"
+  workflow_dispatch:
+concurrency:
+  group: pionex-grid-restarter
+  cancel-in-progress: true
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+      # Fail closed: never talk to Pionex if the profit-filter self-test regresses.
+      - run: node pionex-restarter.mjs --self-test
+      - run: node pionex-restarter.mjs
+        env:
+          PIONEX_API_KEY: ${{ secrets.PIONEX_API_KEY }}
+          PIONEX_API_SECRET: ${{ secrets.PIONEX_API_SECRET }}
