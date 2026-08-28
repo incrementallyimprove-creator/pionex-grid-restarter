@@ -1,1 +1,982 @@
+// Pionex futures-grid restarter — GitHub Actions / Node 22
+//
+// Restart-only (no live adjust):
+//   1) any running bot → skip
+//   2) last finished bot profitable if:
+//        - NOT a stop-loss / loss_stop close (always a skip), AND
+//        - take-profit exit (always a win), OR
+//        - positive total / composed, OR
+//        - positive gridProfit with no clear loss signal
+//   3) full free quote balance
+//   4) arithmetic-center range on live price (same width) — symmetric grid
+//   5) copy grids / TP / SL / leverage / trend
+const FALLBACK_TP = "0.003";
+const FALLBACK_SL = "-0.2";
+const MIN_GAP_MS = 220;
+const BOT_NOTE = "API: pionex-grid-restarter (GitHub Actions)";
+const MAX_MID_ERR = 0.005; // 0.5% — refuse create if mid still off
+const MIN_QUOTE_INVEST = 1; // skip create if free quote below this (USDT/USDC)
+const CREATE_RETRIES = 3;
+const CREATE_RETRY_MS = 800;
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let lastCallAt = 0;
+
+async function waitForGap() {
+  const wait = MIN_GAP_MS - (Date.now() - lastCallAt);
+  if (wait > 0) await sleep(wait);
+  lastCallAt = Date.now();
+}
+
+async function hmacSha256Hex(secret, message) {
+  const { createHmac } = await import("node:crypto");
+  return createHmac("sha256", secret).update(message).digest("hex");
+}
+
+async function sign(method, path, query = "", body = "") {
+  const timestamp = Date.now().toString();
+  let queryString;
+  if (query) {
+    const params = new URLSearchParams(query);
+    params.set("timestamp", timestamp);
+    const sorted = [...params.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+    queryString = "?" + sorted.map(([k, v]) => `${k}=${v}`).join("&");
+  } else {
+    queryString = `?timestamp=${timestamp}`;
+  }
+  return {
+    signature: await hmacSha256Hex(API_SECRET, method + path + queryString + body),
+    queryString,
+  };
+}
+
+/** Round investment to spending precision. Coin-margined (HYPE etc.) max 2 dp. */
+function roundInvestment(value, quote, maxDecimals) {
+  const n = parseFloat(value);
+  if (isNaN(n) || n <= 0) return "0";
+  // Default 2 for all quotes (USDT and coin-margined spending precision).
+  // Pass maxDecimals from checkParams error to tighten further.
+  const dp =
+    maxDecimals != null && maxDecimals >= 0
+      ? Math.min(8, Math.floor(maxDecimals))
+      : 2;
+  const factor = 10 ** dp;
+  return (Math.floor(n * factor) / factor).toFixed(dp);
+}
+
+/** Parse "max N decimal places" from checkParams precision errors. */
+function parseSpendingPrecision(msg) {
+  const m = String(msg || "").match(/max\s+(\d+)\s+decimal/i);
+  return m ? parseInt(m[1], 10) : null;
+}
+
+/** Decimal places from samples only — do not force 6 (breaks symbol precision). */
+function priceDecimals(...samples) {
+  let max = 0;
+  for (const sample of samples) {
+    const s = String(sample ?? "").trim();
+    const i = s.indexOf(".");
+    if (i !== -1) {
+      const frac = s.slice(i + 1).replace(/0+$/, "");
+      max = Math.max(max, Math.min(12, frac.length || s.length - i - 1));
+    }
+  }
+  return max;
+}
+
+/** Format price to `decimals` then strip trailing zeros (API rejects excess precision). */
+function formatPrice(n, decimals) {
+  if (!(n > 0)) return "0";
+  let s = Number(n).toFixed(Math.max(0, decimals));
+  if (s.includes(".")) s = s.replace(/\.?0+$/, "");
+  return s || "0";
+}
+
+function toNum(v) {
+  if (v == null || v === "") return null;
+  const n = parseFloat(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+function firstNamed(pairs) {
+  for (const [name, v] of pairs) {
+    const n = toNum(v);
+    if (n != null) return { name, n };
+  }
+  return { name: null, n: null };
+}
+
+function arithMid(top, bottom) {
+  const t = toNum(top);
+  const b = toNum(bottom);
+  if (!(t > 0 && b > 0 && t > b)) return null;
+  return (t + b) / 2;
+}
+
+/** UI-symmetric: (top+bottom)/2 === price, preserve absolute width. */
+function recenterRange(price, top, bottom, decimals) {
+  const px = toNum(price);
+  const t = toNum(top);
+  const b = toNum(bottom);
+  if (!(px > 0)) {
+    return { ok: false, mode: "no-price", top: String(top), bottom: String(bottom) };
+  }
+
+  let half;
+  if (t > 0 && b > 0 && t > b) {
+    half = (t - b) / 2;
+  } else {
+    half = px * 0.05;
+  }
+  if (!(half > 0)) half = px * 0.05;
+
+  const newTop = px + half;
+  const newBottom = Math.max(px - half, px * 1e-6);
+  return {
+    ok: true,
+    mode: "arithmetic-ui",
+    top: formatPrice(newTop, decimals),
+    bottom: formatPrice(newBottom, decimals),
+    mid: px,
+    half,
+    width: newTop - newBottom,
+  };
+}
+
+function midError(top, bottom, price) {
+  const mid = arithMid(top, bottom);
+  const px = toNum(price);
+  if (mid == null || !(px > 0)) return null;
+  return Math.abs(mid - px) / px;
+}
+
+function profitishFields(obj, prefix) {
+  const out = {};
+  if (!obj || typeof obj !== "object") return out;
+  for (const [k, v] of Object.entries(obj)) {
+    if (v != null && typeof v === "object" && !Array.isArray(v)) continue;
+    const lk = k.toLowerCase();
+    if (lk.includes("profit") || lk.includes("pnl") || lk.includes("float")) {
+      out[prefix + k] = v;
+    }
+  }
+  return out;
+}
+
+/** Take-profit close (UI: "Take Profit Triggered"). */
+function isTakeProfitClose(bot, d) {
+  const reasons = [
+    d?.reasonBy,
+    d?.reason_by,
+    d?.closeReason,
+    d?.close_reason,
+    bot?.reasonBy,
+    bot?.reason_by,
+  ]
+    .filter((x) => x != null && x !== "")
+    .map((x) => String(x).toLowerCase());
+  return reasons.some(
+    (r) =>
+      r === "profit_stop" ||
+      r === "take_profit" ||
+      r === "profitstop" ||
+      r.includes("profit_stop") ||
+      r.includes("take_profit"),
+  );
+}
+
+/** Stop-loss close (UI: "Stop Loss Triggered"). Never copy — even if a stale total looks green. */
+function isStopLossClose(bot, d) {
+  const reasons = [
+    d?.reasonBy,
+    d?.reason_by,
+    d?.closeReason,
+    d?.close_reason,
+    bot?.reasonBy,
+    bot?.reason_by,
+  ]
+    .filter((x) => x != null && x !== "")
+    .map((x) => String(x).toLowerCase());
+  return reasons.some(
+    (r) =>
+      r === "loss_stop" ||
+      r === "stop_loss" ||
+      r === "lossstop" ||
+      r === "stoploss" ||
+      r.includes("loss_stop") ||
+      r.includes("stop_loss"),
+  );
+}
+
+/**
+ * Decide if the last finished bot was profitable.
+ *
+ * Rules (in order):
+ *   0) Hard veto if the bot closed on stop-loss (loss_stop) — never copy a loser
+ *      even when totalRealizedProfit is a stale/account-level positive
+ *   1) Hard veto if composed grid+trend or grid+float is <= 0
+ *   2) Hard veto if totalRealized/totalProfit is <= 0 AND plausible vs grid
+ *      (skip veto when total is out-of-scale / stale, or on TP close)
+ *   3) Pass on total > 0 (prefer explicit UI total) or composed > 0
+ *   4) Take-profit exit is always a win (exchange only fires TP on profit)
+ *   5) Positive gridProfit alone is a win on a closed bot when no loss signal
+ *      (TP or manual close — grid trades settled in the green)
+ */
+function extractProfit(bot, d) {
+  const gridHit = firstNamed([
+    ["data.gridProfit", d.gridProfit],
+    ["data.grid_profit", d.grid_profit],
+    ["bot.gridProfit", bot?.gridProfit],
+  ]);
+  const trendHit = firstNamed([
+    ["data.totalTrendProfit", d.totalTrendProfit],
+    ["data.trendProfit", d.trendProfit],
+    ["data.total_trend_profit", d.total_trend_profit],
+    ["data.trend_profit", d.trend_profit],
+    ["data.currentTrendProfit", d.currentTrendProfit],
+    ["data.trendPnL", d.trendPnL],
+    ["data.trend_pnl", d.trend_pnl],
+    ["data.trendPnl", d.trendPnl],
+    ["data.totalTrendPnl", d.totalTrendPnl],
+    ["bot.totalTrendProfit", bot?.totalTrendProfit],
+    ["bot.trendProfit", bot?.trendProfit],
+    ["bot.trendPnL", bot?.trendPnL],
+  ]);
+  const floatHit = firstNamed([
+    ["data.floatProfit", d.floatProfit],
+    ["data.unrealizedProfit", d.unrealizedProfit],
+    ["data.totalFloatProfit", d.totalFloatProfit],
+    ["bot.floatProfit", bot?.floatProfit],
+    ["bot.unrealizedProfit", bot?.unrealizedProfit],
+  ]);
+  const totalHit = firstNamed([
+    ["data.totalProfit", d.totalProfit],
+    ["data.total_profit", d.total_profit],
+    ["bot.totalProfit", bot?.totalProfit],
+    ["data.realizedProfit", d.realizedProfit],
+    ["bot.realizedProfit", bot?.realizedProfit],
+    ["data.totalRealizedProfit", d.totalRealizedProfit],
+    ["data.total_realized_profit", d.total_realized_profit],
+  ]);
+
+  const grid = gridHit.n;
+  const trend = trendHit.n;
+  const floatPnL = floatHit.n;
+  const total = totalHit.n;
+  const composed =
+    grid != null && trend != null ? grid + trend : null;
+  const gridPlusFloat =
+    grid != null && floatPnL != null ? grid + floatPnL : null;
+  const tpClose = isTakeProfitClose(bot, d);
+  const slClose = isStopLossClose(bot, d);
+
+  const debug = {
+    ...profitishFields(bot, "bot."),
+    ...profitishFields(d, "data."),
+    reasonBy: d?.reasonBy ?? d?.reason_by ?? bot?.reasonBy ?? null,
+    tpClose,
+    slClose,
+  };
+
+  if (slClose) {
+    return {
+      profit: 0,
+      source: "loss_stop",
+      grid,
+      trend,
+      floatPnL,
+      total,
+      tpClose,
+      slClose,
+      veto: [{ source: "loss_stop", n: 0 }],
+      debug,
+    };
+  }
+
+  const veto = [];
+
+  if (composed != null && composed <= 0) {
+    veto.push(["composed:grid+trend", composed]);
+  }
+  if (gridPlusFloat != null && gridPlusFloat <= 0) {
+    veto.push(["composed:grid+float", gridPlusFloat]);
+  }
+
+  if (total != null && total <= 0) {
+    const gridAbs = Math.abs(grid ?? 0);
+    const totalAbs = Math.abs(total);
+    const plausible =
+      !tpClose &&
+      (trend != null ||
+        floatPnL != null ||
+        gridAbs === 0 ||
+        totalAbs <= gridAbs * 20 + 0.5);
+    if (plausible) {
+      veto.push([totalHit.name, total]);
+    }
+  }
+
+  if (veto.length) {
+    return {
+      profit: veto[0][1],
+      source: veto[0][0],
+      grid,
+      trend,
+      floatPnL,
+      total,
+      tpClose,
+      veto: veto.map(([source, n]) => ({ source, n })),
+      debug,
+    };
+  }
+
+  if (total != null && total > 0) {
+    return {
+      profit: total,
+      source: totalHit.name,
+      grid,
+      trend,
+      floatPnL,
+      total,
+      tpClose,
+      debug,
+    };
+  }
+  if (composed != null && composed > 0) {
+    return {
+      profit: composed,
+      source: "composed:grid+trend",
+      grid,
+      trend,
+      floatPnL,
+      total,
+      tpClose,
+      debug,
+    };
+  }
+
+  if (tpClose) {
+    const tpProfit = grid != null && grid > 0 ? grid : 1;
+    return {
+      profit: tpProfit,
+      source: grid != null && grid > 0 ? "tp-close:gridProfit" : "tp-close",
+      grid,
+      trend,
+      floatPnL,
+      total,
+      tpClose,
+      debug,
+    };
+  }
+
+  if (grid != null && grid > 0) {
+    return {
+      profit: grid,
+      source: "gridProfit",
+      grid,
+      trend,
+      floatPnL,
+      total,
+      tpClose,
+      debug,
+    };
+  }
+
+  return {
+    profit: null,
+    source: null,
+    grid,
+    trend,
+    floatPnL,
+    total,
+    tpClose,
+    reason: "no profitable signal",
+    debug,
+  };
+}
+
+function assertEq(name, got, expected) {
+  const sameProfit =
+    (expected.profit == null && got.profit == null) ||
+    (expected.profit != null &&
+      got.profit != null &&
+      Math.abs(got.profit - expected.profit) < 1e-9);
+  const sameSource = expected.source == null || got.source === expected.source;
+  if (!sameProfit || !sameSource) {
+    throw new Error(
+      `self-test ${name}: expected profit=${expected.profit} source=${expected.source} got profit=${got.profit} source=${got.source}`,
+    );
+  }
+}
+
+function selfTest() {
+  assertEq(
+    "grid-positive-total-negative",
+    extractProfit(
+      {},
+      { gridProfit: "0.4318644156", totalRealizedProfit: "-2.2622086066621066" },
+    ),
+    { profit: -2.2622086066621066, source: "data.totalRealizedProfit" },
+  );
+  assertEq(
+    "grid-only-positive-is-enough",
+    extractProfit({}, { gridProfit: "0.4318644156" }),
+    { profit: 0.4318644156, source: "gridProfit" },
+  );
+  assertEq(
+    "grid-plus-zero-float-uses-grid",
+    extractProfit({}, { gridProfit: "0.5", floatProfit: "0" }),
+    { profit: 0.5, source: "gridProfit" },
+  );
+  assertEq(
+    "grid-plus-negative-float-vetoes",
+    extractProfit({}, { gridProfit: "0.5", floatProfit: "-2.0" }),
+    { profit: -1.5, source: "composed:grid+float" },
+  );
+  assertEq(
+    "grid-plus-negative-trend-vetoes",
+    extractProfit({}, { gridProfit: "0.5", totalTrendProfit: "-2.0" }),
+    { profit: -1.5, source: "composed:grid+trend" },
+  );
+  assertEq(
+    "true-total-positive",
+    extractProfit(
+      {},
+      { gridProfit: "0.8", totalTrendProfit: "0.4", totalProfit: "1.2" },
+    ),
+    { profit: 1.2, source: "data.totalProfit" },
+  );
+  assertEq(
+    "composed-when-both-legs-positive",
+    extractProfit({}, { gridProfit: "0.5", totalTrendProfit: "0.25" }),
+    { profit: 0.75, source: "composed:grid+trend" },
+  );
+  assertEq(
+    "zero-total-is-not-profitable",
+    extractProfit({}, { gridProfit: "0.5", totalRealizedProfit: "0" }),
+    { profit: 0, source: "data.totalRealizedProfit" },
+  );
+  assertEq(
+    "empty-strings-are-missing",
+    extractProfit({}, { gridProfit: "", totalRealizedProfit: "" }),
+    { profit: null, source: null },
+  );
+  assertEq(
+    "tp-close-positive-grid-despite-stale-totalRealized",
+    extractProfit(
+      {},
+      {
+        gridProfit: "0.00879809",
+        totalRealizedProfit: "-1.3587",
+        reasonBy: "profit_stop",
+      },
+    ),
+    { profit: 0.00879809, source: "tp-close:gridProfit" },
+  );
+  assertEq(
+    "tp-close-with-composed-prefers-composed",
+    extractProfit(
+      {},
+      {
+        gridProfit: "0.00879809",
+        trendProfit: "-0.00434",
+        totalRealizedProfit: "-1.3587",
+        reasonBy: "profit_stop",
+      },
+    ),
+    { profit: 0.00445809, source: "composed:grid+trend" },
+  );
+  assertEq(
+    "stale-totalRealized-with-positive-grid-passes",
+    extractProfit(
+      {},
+      { gridProfit: "0.00879809", totalRealizedProfit: "-1.3587" },
+    ),
+    { profit: 0.00879809, source: "gridProfit" },
+  );
+  assertEq(
+    "tp-close-zero-grid-still-wins",
+    extractProfit({}, { gridProfit: "0", reasonBy: "profit_stop" }),
+    { profit: 1, source: "tp-close" },
+  );
+  // Incident 5040f804: template ed509f9a closed on SL; stale totalRealizedProfit
+  // was +7.938 (capital actually dropped ~12.8 → 5.96, matching SL -51%).
+  assertEq(
+    "loss-stop-vetoes-stale-positive-total",
+    extractProfit(
+      {},
+      {
+        gridProfit: "0.8866719",
+        totalRealizedProfit: "7.938000000000099",
+        reasonBy: "loss_stop",
+      },
+    ),
+    { profit: 0, source: "loss_stop" },
+  );
+  assertEq(
+    "loss-stop-vetoes-positive-grid-only",
+    extractProfit({}, { gridProfit: "0.5", reasonBy: "stop_loss" }),
+    { profit: 0, source: "loss_stop" },
+  );
+
+  // Spending precision helpers
+  if (roundInvestment("0.14926", "HYPE") !== "0.14") {
+    throw new Error(`self-test roundInvestment HYPE: got ${roundInvestment("0.14926", "HYPE")}`);
+  }
+  if (roundInvestment("12.967", "USDT") !== "12.96") {
+    throw new Error(`self-test roundInvestment USDT: got ${roundInvestment("12.967", "USDT")}`);
+  }
+  if (parseSpendingPrecision("quote_investment not match spending precision: max 2 decimal places") !== 2) {
+    throw new Error("self-test parseSpendingPrecision failed");
+  }
+
+  console.log("self-test ok");
+}
+
+if (process.argv.includes("--self-test")) {
+  selfTest();
+  process.exit(0);
+}
+
+const API_KEY = process.env.PIONEX_API_KEY;
+const API_SECRET = process.env.PIONEX_API_SECRET;
+if (!API_KEY || !API_SECRET) {
+  console.error("Set PIONEX_API_KEY and PIONEX_API_SECRET");
+  process.exit(1);
+}
+
+async function pionex(method, path, query = "", body = "", signed = true) {
+  await waitForGap();
+  let url;
+  const headers = {};
+  if (signed) {
+    const { signature, queryString } = await sign(method, path, query, body);
+    url = `https://api.pionex.com${path}${queryString}`;
+    headers["PIONEX-KEY"] = API_KEY;
+    headers["PIONEX-SIGNATURE"] = signature;
+  } else {
+    url = query ? `https://api.pionex.com${path}?${query}` : `https://api.pionex.com${path}`;
+  }
+  if (body) headers["Content-Type"] = "application/json";
+  const res = await fetch(url, { method, headers, body: body || undefined });
+  const text = await res.text();
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    data = { raw: text };
+  }
+  if (!res.ok) {
+    const err = new Error(`HTTP ${res.status}`);
+    err.status = res.status;
+    err.response = { data };
+    throw err;
+  }
+  return data;
+}
+
+const signedGet = (path, query = "") => pionex("GET", path, query, "", true);
+const publicGet = (path, query = "") => pionex("GET", path, query, "", false);
+const signedPost = (path, bodyObj) => pionex("POST", path, "", JSON.stringify(bodyObj), true);
+const pick = (r) => r?.data?.results || r?.results || [];
+
+function freeQuoteFromBalances(bal, quote) {
+  let free = 0;
+  const roots = [
+    bal?.data?.botAccount?.detail,
+    bal?.botAccount?.detail,
+    bal?.data?.mainAccount?.detail,
+    bal?.mainAccount?.detail,
+    bal?.data?.accounts,
+  ];
+  for (const root of roots) {
+    if (!root) continue;
+    const blocks = Array.isArray(root) ? root : [root];
+    for (const block of blocks) {
+      const list = block?.list || block?.balances || (Array.isArray(block) ? block : null);
+      if (!list) continue;
+      for (const item of list) {
+        if (item?.coin === quote || item?.currency === quote) {
+          const f = toNum(item.free ?? item.available ?? item.balance);
+          if (f != null && f > free) free = f;
+        }
+      }
+    }
+  }
+  return free;
+}
+
+async function resolveCurrentPrice(base, quote, d) {
+  const bare = String(base).replace(/\.PERP$/i, "");
+  const symbols = [
+    `${bare}_${quote}_PERP`,
+    `${bare}_${quote}`,
+    `${base}_${quote}`,
+    `${bare}${quote}`,
+  ];
+  for (const sym of symbols) {
+    try {
+      const tick = await publicGet("/api/v1/market/tickers", `symbol=${sym}`);
+      const row =
+        tick?.data?.tickers?.[0] ||
+        tick?.tickers?.[0] ||
+        tick?.data?.[0] ||
+        tick?.data;
+      const px = toNum(row?.close ?? row?.last ?? row?.price ?? row?.c);
+      if (px > 0) return { price: px, source: `ticker:${sym}` };
+    } catch (_) {}
+  }
+  const closed = toNum(d.closedPrice ?? d.closePrice ?? d.closed_price);
+  if (closed > 0) return { price: closed, source: "bot.closedPrice" };
+  const open = toNum(d.openPrice ?? d.open_price ?? d.initPrice);
+  if (open > 0) return { price: open, source: "bot.openPrice" };
+  return { price: null, source: null };
+}
+
+async function loadFuturesDetail(buOrderId, fallback) {
+  if (!buOrderId) return fallback || {};
+  try {
+    const det = await signedGet(
+      "/api/v1/bot/orders/futuresGrid/order",
+      `buOrderId=${buOrderId}`,
+    );
+    return det?.data?.buOrderData || det?.buOrderData || fallback || {};
+  } catch (_) {
+    return fallback || {};
+  }
+}
+
+function samePair(a, b) {
+  return (
+    String(a?.base || "").toUpperCase() === String(b?.base || "").toUpperCase() &&
+    String(a?.quote || "").toUpperCase() === String(b?.quote || "").toUpperCase()
+  );
+}
+
+function isTransientCreateError(raw) {
+  const code = String(raw?.code || "").toUpperCase();
+  const msg = String(raw?.message || "").toLowerCase();
+  return (
+    code === "BOT_INTERNAL_ERROR" ||
+    msg.includes("internal error") ||
+    msg.includes("timeout") ||
+    msg.includes("try again")
+  );
+}
+
+function exchangeReason(...responses) {
+  for (const raw of responses) {
+    if (!raw || typeof raw !== "object") continue;
+    const code = raw.code != null && raw.code !== "" ? String(raw.code) : null;
+    const msg = raw.message != null && raw.message !== "" ? String(raw.message) : null;
+    if (code && msg) return `${code} — ${msg}`;
+    if (code) return code;
+    if (msg) return msg;
+  }
+  return null;
+}
+
+async function run() {
+  const runningAll = pick(await signedGet("/api/v1/bot/orders", "status=running"));
+  if (runningAll.length) {
+    return {
+      message: "Already running — skip (restart-only mode)",
+      ids: runningAll.map((b) => b.buOrderId),
+      pairs: runningAll.map((b) => `${b.base}_${b.quote}`),
+    };
+  }
+
+  const finished = pick(await signedGet("/api/v1/bot/orders", "status=finished"));
+  if (!finished.length) return { message: "No finished bots found" };
+
+  const lastBot = finished.sort((a, b) => (b.closeTime || 0) - (a.closeTime || 0))[0];
+  const { base, quote } = lastBot;
+
+  const twin = runningAll.find((b) => samePair(b, lastBot));
+  if (twin) {
+    return {
+      message: "Running twin for pair — skip",
+      pair: `${base}_${quote}`,
+      twinId: twin.buOrderId,
+    };
+  }
+
+  const d = await loadFuturesDetail(lastBot.buOrderId, lastBot.buOrderData || {});
+
+  const extracted = extractProfit(lastBot, d);
+  const profit = extracted.profit;
+  if (profit == null) {
+    return {
+      message: "Could not read last bot profit — skip",
+      pair: `${base}_${quote}`,
+      lastBotId: lastBot.buOrderId,
+      profitDebug: extracted,
+    };
+  }
+  if (!(profit > 0)) {
+    return {
+      message: "Last bot was not profitable — skip restart",
+      pair: `${base}_${quote}`,
+      lastBotId: lastBot.buOrderId,
+      profit,
+      profitSource: extracted.source,
+      profitDebug: extracted,
+    };
+  }
+
+  const bal = await signedGet("/api/v1/wallet/balancesFull");
+  const freeNum = freeQuoteFromBalances(bal, quote);
+  if (!(freeNum > 0)) {
+    return { message: "No balance", pair: `${base}_${quote}`, lastProfit: profit };
+  }
+  if ((quote === "USDT" || quote === "USDC") && freeNum < MIN_QUOTE_INVEST) {
+    return {
+      message: "Free quote below minimum — skip",
+      pair: `${base}_${quote}`,
+      free: freeNum,
+      min: MIN_QUOTE_INVEST,
+      lastProfit: profit,
+    };
+  }
+  let investment = roundInvestment(freeNum, quote);
+
+  const { price: currentPrice, source: priceSource } = await resolveCurrentPrice(base, quote, d);
+  if (!(currentPrice > 0)) {
+    return {
+      message: "Could not resolve current price — skip create (refusing uncentered grid)",
+      pair: `${base}_${quote}`,
+      lastProfit: profit,
+    };
+  }
+
+  const gridType = String(d.grid_type || d.gridType || "geometric").toLowerCase();
+  let rowCount = Number(d.row) || 60;
+  const decimals = priceDecimals(d.top, d.bottom, currentPrice);
+  const oldTop = String(d.top);
+  const oldBottom = String(d.bottom);
+  const oldMid = arithMid(oldTop, oldBottom);
+
+  const recentered = recenterRange(currentPrice, oldTop, oldBottom, decimals);
+  if (!recentered.ok) {
+    return {
+      message: "Recenter failed — skip create",
+      pair: `${base}_${quote}`,
+      currentPrice,
+      priceSource,
+      oldRange: { top: oldTop, bottom: oldBottom, mid: oldMid },
+    };
+  }
+
+  let top = recentered.top;
+  let bottom = recentered.bottom;
+  const newMid = arithMid(top, bottom);
+  const midErr = midError(top, bottom, currentPrice);
+  if (midErr != null && midErr > MAX_MID_ERR) {
+    return {
+      message: "Recenter mid off price — skip create",
+      pair: `${base}_${quote}`,
+      currentPrice,
+      priceSource,
+      newMid,
+      midErr,
+      range: { top, bottom, gridType },
+    };
+  }
+
+  let profitStop =
+    d.profitStop != null && d.profitStop !== "" ? String(d.profitStop) : FALLBACK_TP;
+  let lossStop =
+    d.lossStop != null && d.lossStop !== "" ? String(d.lossStop) : FALLBACK_SL;
+  if (parseFloat(lossStop) > 0) lossStop = String(-Math.abs(parseFloat(lossStop)));
+
+  const isCoinMargined = quote !== "USDT" && quote !== "USDC";
+  const rawTrend = String(d.trend || d.Trend || "no_trend").toLowerCase();
+  const trend =
+    rawTrend === "long" || rawTrend === "short" || rawTrend === "no_trend"
+      ? rawTrend
+      : "no_trend";
+  const leverage = Math.max(1, Math.floor(Number(d.leverage) || 20));
+
+  const buildCreateBuOrderData = () => {
+    const buOrderData = {
+      top,
+      bottom,
+      row: rowCount,
+      grid_type: gridType,
+      trend,
+      leverage,
+      quoteInvestment: investment,
+      profitStopType: d.profitStopType || "profit_ratio",
+      profitStop,
+      profitStopDelay: Number(d.profitStopDelay) || 0,
+      lossStopType: d.lossStopType || "profit_ratio",
+      lossStop,
+      lossStopDelay: Number(d.lossStopDelay) || 0,
+    };
+    if (isCoinMargined) {
+      buOrderData.extraMargin = "0";
+      buOrderData.investmentFrom = "USER";
+      buOrderData.investCoin = quote;
+      buOrderData.cateType = "FUTURE_GRID_COIN_MARGINED";
+    }
+    return buOrderData;
+  };
+
+  const buildCheckBuOrderData = () => {
+    const buOrderData = {
+      top,
+      bottom,
+      row: rowCount,
+      grid_type: gridType,
+      trend,
+      leverage,
+      quote_investment: investment,
+      extra_margin: false,
+    };
+    if (isCoinMargined) {
+      buOrderData.invest_coin = quote;
+      buOrderData.investment_from = "USER";
+      buOrderData.cate_type = "FUTURE_GRID_COIN_MARGINED";
+    }
+    return buOrderData;
+  };
+
+  let checkRaw = null;
+  let lastCheckBody = null;
+  try {
+    lastCheckBody = { base, quote, buOrderData: buildCheckBuOrderData() };
+    checkRaw = await signedPost("/api/v1/bot/orders/futuresGrid/checkParams", lastCheckBody);
+  } catch (e) {
+    checkRaw = e.response?.data || { message: e.message, result: false };
+  }
+
+  if (checkRaw && checkRaw.result === false) {
+    const msg = String(checkRaw.message || "");
+    const minInv = toNum(checkRaw.data?.min_investment ?? checkRaw.data?.minInvestment);
+    if (minInv != null && minInv > freeNum) {
+      const reason = exchangeReason(checkRaw);
+      return {
+        message: reason
+          ? `Below exchange min investment — skip (${reason})`
+          : "Below exchange min investment — skip",
+        pair: `${base}_${quote}`,
+        free: freeNum,
+        minInvestment: minInv,
+        lastProfit: profit,
+        checkBody: lastCheckBody,
+        checkResult: checkRaw,
+      };
+    }
+    // Spending precision — re-round and retry once
+    const spendDp = parseSpendingPrecision(msg);
+    if (spendDp != null) {
+      investment = roundInvestment(freeNum, quote, spendDp);
+      try {
+        lastCheckBody = { base, quote, buOrderData: buildCheckBuOrderData() };
+        checkRaw = await signedPost("/api/v1/bot/orders/futuresGrid/checkParams", lastCheckBody);
+      } catch (_) {}
+    }
+    if (checkRaw && checkRaw.result === false) {
+      const msg2 = String(checkRaw.message || "");
+      if (/grid profit per volume|grid price duplicated|reduce row/i.test(msg2) && rowCount > 20) {
+        rowCount = Math.max(20, Math.floor(rowCount / 2));
+        try {
+          lastCheckBody = { base, quote, buOrderData: buildCheckBuOrderData() };
+          checkRaw = await signedPost("/api/v1/bot/orders/futuresGrid/checkParams", lastCheckBody);
+        } catch (_) {}
+      }
+    }
+    if (checkRaw && checkRaw.result === false) {
+      const reason = exchangeReason(checkRaw);
+      return {
+        message: reason
+          ? `checkParams failed — skip create (${reason})`
+          : "checkParams failed — skip create",
+        pair: `${base}_${quote}`,
+        lastProfit: profit,
+        currentPrice,
+        priceSource,
+        newRange: { top, bottom, mid: newMid, gridType, row: rowCount },
+        investment,
+        isCoinMargined,
+        checkBody: lastCheckBody,
+        checkResult: checkRaw,
+      };
+    }
+  }
+
+  const createBody = { base, quote, note: BOT_NOTE, buOrderData: buildCreateBuOrderData() };
+  let raw = null;
+  for (let attempt = 1; attempt <= CREATE_RETRIES; attempt++) {
+    raw = await signedPost("/api/v1/bot/orders/futuresGrid/create", createBody);
+    const orderTry = raw?.data || raw;
+    const okTry = Boolean(orderTry?.buOrderId) && raw?.result !== false;
+    if (okTry) break;
+    if (attempt < CREATE_RETRIES && isTransientCreateError(raw)) {
+      await sleep(CREATE_RETRY_MS * attempt);
+      continue;
+    }
+    break;
+  }
+
+  const order = raw?.data || raw || {};
+  const ok = Boolean(order.buOrderId) && raw?.result !== false;
+  const createdTop = order?.buOrderData?.top || top;
+  const createdBottom = order?.buOrderData?.bottom || bottom;
+  const failReason = ok ? null : exchangeReason(raw, checkRaw);
+  return {
+    message: ok
+      ? "BOT CREATED (last bot was profitable, range recentered)"
+      : failReason
+        ? `CREATE FAILED: ${failReason}`
+        : "CREATE FAILED",
+    pair: `${base}_${quote}`,
+    lastBotId: lastBot.buOrderId,
+    lastProfit: profit,
+    profitSource: extracted.source,
+    profitDebug: extracted,
+    recentered: true,
+    recenterMode: recentered.mode,
+    currentPrice,
+    priceSource,
+    oldRange: { top: oldTop, bottom: oldBottom, mid: oldMid },
+    newRange: { top, bottom, mid: newMid, gridType, row: rowCount },
+    createdRange: {
+      top: createdTop,
+      bottom: createdBottom,
+      mid: arithMid(createdTop, createdBottom),
+    },
+    midErrorPct: midErr != null ? midErr * 100 : null,
+    investment,
+    freeBefore: freeNum,
+    tp: profitStop,
+    sl: lossStop,
+    note: BOT_NOTE,
+    buOrderId: order.buOrderId || null,
+    status: order.status || null,
+    checkResult: checkRaw,
+    createResult: raw,
+  };
+}
+
+run()
+  .then((result) => {
+    console.log(JSON.stringify(result, null, 2));
+    if (
+      result.message === "CREATE FAILED" ||
+      String(result.message || "").startsWith("CREATE FAILED") ||
+      result.message === "Error"
+    ) {
+      process.exit(1);
+    }
+  })
+  .catch((e) => {
+    console.error(
+      JSON.stringify(
+        { message: "Error", status: e.status || null, error: e.response?.data || e.message },
+        null,
+        2,
+      ),
+    );
+    process.exit(1);
+  });
