@@ -1,10 +1,6 @@
 name: Pionex grid restarter
 on:
-  # GitHub schedule is best-effort (often delayed). For true ~5 min, also call
-  # workflow_dispatch from an external cron (cron-job.org) with a PAT.
-  schedule:
-    # Odd minutes avoid the :00/:05 pile-up; still ~every 5 minutes when the queue allows.
-    - cron: "3,8,13,18,23,28,33,38,43,48,53,58 * * * *"
+  # Trigger manually or from an external signal (workflow_dispatch).
   workflow_dispatch:
 concurrency:
   group: pionex-grid-restarter
