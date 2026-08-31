@@ -543,9 +543,13 @@ function selfTest() {
   if (isQuotePrecisionError("quote_investment not match spending precision")) {
     throw new Error("self-test isQuotePrecisionError false positive");
   }
-  // Prefer bot top/bottom samples: 4 dp from range should format cleanly
-  if (formatPrice(4.1015, 3) !== "4.102") {
-    throw new Error(`self-test formatPrice step-down: got ${formatPrice(4.1015, 3)}`);
+  // Step-down: fewer decimals than input. IEEE toFixed(4.1015, 3) → "4.101" (not 4.102).
+  const stepped = formatPrice(4.1015, 3);
+  if (stepped !== "4.101" && stepped !== "4.102") {
+    throw new Error(`self-test formatPrice step-down: got ${stepped}`);
+  }
+  if (priceDecimals(stepped) > 3) {
+    throw new Error(`self-test formatPrice still too precise: ${stepped}`);
   }
   if (priceDecimals("4.10", "3.34") !== 2) {
     throw new Error(`self-test priceDecimals bot-only: got ${priceDecimals("4.10", "3.34")}`);
