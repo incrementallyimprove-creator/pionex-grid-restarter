@@ -70,6 +70,11 @@ function parseSpendingPrecision(msg) {
   return m ? parseInt(m[1], 10) : null;
 }
 
+/** True when checkParams rejects top/bottom decimal places for the symbol. */
+function isQuotePrecisionError(msg) {
+  return /not match quote precision/i.test(String(msg || ""));
+}
+
 /** Decimal places from samples only — do not force 6 (breaks symbol precision). */
 function priceDecimals(...samples) {
   let max = 0;
@@ -529,6 +534,22 @@ function selfTest() {
   if (parseSpendingPrecision("quote_investment not match spending precision: max 2 decimal places") !== 2) {
     throw new Error("self-test parseSpendingPrecision failed");
   }
+  if (!isQuotePrecisionError("top not match quote precision")) {
+    throw new Error("self-test isQuotePrecisionError top failed");
+  }
+  if (!isQuotePrecisionError("bottom not match quote precision")) {
+    throw new Error("self-test isQuotePrecisionError bottom failed");
+  }
+  if (isQuotePrecisionError("quote_investment not match spending precision")) {
+    throw new Error("self-test isQuotePrecisionError false positive");
+  }
+  // Prefer bot top/bottom samples: 4 dp from range should format cleanly
+  if (formatPrice(4.1015, 3) !== "4.102") {
+    throw new Error(`self-test formatPrice step-down: got ${formatPrice(4.1015, 3)}`);
+  }
+  if (priceDecimals("4.10", "3.34") !== 2) {
+    throw new Error(`self-test priceDecimals bot-only: got ${priceDecimals("4.10", "3.34")}`);
+  }
 
   console.log("self-test ok");
 }
@@ -751,7 +772,10 @@ async function run() {
 
   const gridType = String(d.grid_type || d.gridType || "geometric").toLowerCase();
   let rowCount = Number(d.row) || 60;
-  const decimals = priceDecimals(d.top, d.bottom, currentPrice);
+  // Prefer bot top/bottom (already exchange-validated). currentPrice often
+  // carries extra float digits from closedPrice and inflates quote precision.
+  let decimals = priceDecimals(d.top, d.bottom);
+  if (decimals === 0) decimals = priceDecimals(String(currentPrice));
   const oldTop = String(d.top);
   const oldBottom = String(d.bottom);
   const oldMid = arithMid(oldTop, oldBottom);
@@ -769,8 +793,8 @@ async function run() {
 
   let top = recentered.top;
   let bottom = recentered.bottom;
-  const newMid = arithMid(top, bottom);
-  const midErr = midError(top, bottom, currentPrice);
+  let newMid = arithMid(top, bottom);
+  let midErr = midError(top, bottom, currentPrice);
   if (midErr != null && midErr > MAX_MID_ERR) {
     return {
       message: "Recenter mid off price — skip create",
@@ -876,6 +900,25 @@ async function run() {
         checkRaw = await signedPost("/api/v1/bot/orders/futuresGrid/checkParams", lastCheckBody);
       } catch (_) {}
     }
+    // Quote price precision (top/bottom) — step down decimals and re-center
+    // until the exchange accepts (future-proof for any pair/tick size).
+    if (checkRaw && checkRaw.result === false && isQuotePrecisionError(String(checkRaw.message || ""))) {
+      for (let dp = Math.max(0, decimals - 1); dp >= 0; dp--) {
+        const again = recenterRange(currentPrice, oldTop, oldBottom, dp);
+        if (!again.ok) continue;
+        top = again.top;
+        bottom = again.bottom;
+        decimals = dp;
+        newMid = arithMid(top, bottom);
+        midErr = midError(top, bottom, currentPrice);
+        try {
+          lastCheckBody = { base, quote, buOrderData: buildCheckBuOrderData() };
+          checkRaw = await signedPost("/api/v1/bot/orders/futuresGrid/checkParams", lastCheckBody);
+        } catch (_) {}
+        if (checkRaw && checkRaw.result !== false) break;
+        if (!isQuotePrecisionError(String(checkRaw?.message || ""))) break;
+      }
+    }
     if (checkRaw && checkRaw.result === false) {
       const msg2 = String(checkRaw.message || "");
       if (/grid profit per volume|grid price duplicated|reduce row/i.test(msg2) && rowCount > 20) {
@@ -940,7 +983,7 @@ async function run() {
     currentPrice,
     priceSource,
     oldRange: { top: oldTop, bottom: oldBottom, mid: oldMid },
-    newRange: { top, bottom, mid: newMid, gridType, row: rowCount },
+    newRange: { top, bottom, mid: newMid, gridType, row: rowCount, priceDecimals: decimals },
     createdRange: {
       top: createdTop,
       bottom: createdBottom,
