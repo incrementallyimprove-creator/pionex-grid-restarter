@@ -8,8 +8,12 @@
 //        - positive total / composed, OR
 //        - positive gridProfit with no clear loss signal
 //   3) full free quote balance
-//   4) arithmetic-center range on live price (same width) — symmetric grid
-//   5) copy grids / TP / SL / leverage / trend
+//   4) recenter on live price, copying the template's grid type:
+//        geometric → preserve top/bottom ratio (same % per grid)
+//        arithmetic → preserve absolute width, UI-symmetric
+//   5) copy grids / TP / SL / leverage / trend EXACTLY
+//      never cut `row` for "grid profit per volume" — exchange gridProfit
+//      already includes fees; a profitable template is copied as-is
 const FALLBACK_TP = "0.003";
 const FALLBACK_SL = "-0.2";
 const MIN_GAP_MS = 220;
@@ -18,6 +22,8 @@ const MAX_MID_ERR = 0.005; // 0.5% — refuse create if mid still off
 const MIN_QUOTE_INVEST = 1; // skip create if free quote below this (USDT/USDC)
 const CREATE_RETRIES = 3;
 const CREATE_RETRY_MS = 800;
+const ROW_MIN = 2;
+const ROW_MAX = 500;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let lastCallAt = 0;
@@ -118,13 +124,56 @@ function arithMid(top, bottom) {
   return (t + b) / 2;
 }
 
-/** UI-symmetric: (top+bottom)/2 === price, preserve absolute width. */
-function recenterRange(price, top, bottom, decimals) {
+function geoMid(top, bottom) {
+  const t = toNum(top);
+  const b = toNum(bottom);
+  if (!(t > 0 && b > 0 && t > b)) return null;
+  return Math.sqrt(t * b);
+}
+
+function isGeometric(gridType) {
+  return String(gridType || "").toLowerCase() === "geometric";
+}
+
+function rangeMid(top, bottom, gridType) {
+  return isGeometric(gridType) ? geoMid(top, bottom) : arithMid(top, bottom);
+}
+
+/** Copy template row exactly. Clamp only to the exchange 2..500 hard limits. */
+function copyRow(raw) {
+  const n = Math.floor(Number(raw));
+  if (!Number.isFinite(n) || n < ROW_MIN) return 60;
+  return Math.min(ROW_MAX, n);
+}
+
+/**
+ * Recenter the copied range on live price.
+ * geometric: keep top/bottom ratio (same % per grid as the profitable template).
+ * arithmetic (default): keep absolute width, (top+bottom)/2 === price.
+ */
+function recenterRange(price, top, bottom, decimals, gridType) {
   const px = toNum(price);
   const t = toNum(top);
   const b = toNum(bottom);
   if (!(px > 0)) {
     return { ok: false, mode: "no-price", top: String(top), bottom: String(bottom) };
+  }
+
+  if (isGeometric(gridType) && t > 0 && b > 0 && t > b) {
+    const factor = Math.sqrt(t / b);
+    if (factor > 1) {
+      const newTop = px * factor;
+      const newBottom = Math.max(px / factor, px * 1e-6);
+      return {
+        ok: true,
+        mode: "geometric",
+        top: formatPrice(newTop, decimals),
+        bottom: formatPrice(newBottom, decimals),
+        mid: px,
+        factor,
+        width: newTop - newBottom,
+      };
+    }
   }
 
   let half;
@@ -148,8 +197,8 @@ function recenterRange(price, top, bottom, decimals) {
   };
 }
 
-function midError(top, bottom, price) {
-  const mid = arithMid(top, bottom);
+function midError(top, bottom, price, gridType) {
+  const mid = rangeMid(top, bottom, gridType);
   const px = toNum(price);
   if (mid == null || !(px > 0)) return null;
   return Math.abs(mid - px) / px;
@@ -555,6 +604,71 @@ function selfTest() {
     throw new Error(`self-test priceDecimals bot-only: got ${priceDecimals("4.10", "3.34")}`);
   }
 
+  // Geometric recenter: preserve ratio, geo-center on price.
+  // Template 144/64 = 2.25, sqrt = 1.5 → around 100 becomes 150 / 66.666...
+  const geoR = recenterRange(100, "144", "64", 8, "geometric");
+  if (geoR.mode !== "geometric") {
+    throw new Error(`self-test geo recenter mode: got ${geoR.mode}`);
+  }
+  if (geoR.top !== "150") {
+    throw new Error(`self-test geo recenter top: got ${geoR.top}`);
+  }
+  const geoBottom = parseFloat(geoR.bottom);
+  if (!(Math.abs(geoBottom - 100 / 1.5) < 1e-8)) {
+    throw new Error(`self-test geo recenter bottom: got ${geoR.bottom}`);
+  }
+  const geoErr = midError(geoR.top, geoR.bottom, 100, "geometric");
+  if (!(geoErr != null && geoErr < 1e-6)) {
+    throw new Error(`self-test geo midError: got ${geoErr}`);
+  }
+  // Arithmetic mid of a geo-centered range is NOT the price — must not use it.
+  const arithErrOnGeo = midError(geoR.top, geoR.bottom, 100, "arithmetic");
+  if (!(arithErrOnGeo != null && arithErrOnGeo > 0.01)) {
+    throw new Error(`self-test arith midError on geo range should be large: got ${arithErrOnGeo}`);
+  }
+  // PEPE incident: 350-grid geometric template must keep ratio, not arithmetic width.
+  const pepe = recenterRange(
+    0.0000036902,
+    "0.0000051758",
+    "0.0000032522",
+    10,
+    "geometric",
+  );
+  if (pepe.mode !== "geometric") {
+    throw new Error(`self-test PEPE recenter mode: got ${pepe.mode}`);
+  }
+  const pepeRatioOld = 0.0000051758 / 0.0000032522;
+  const pepeRatioNew = parseFloat(pepe.top) / parseFloat(pepe.bottom);
+  if (Math.abs(pepeRatioNew - pepeRatioOld) / pepeRatioOld > 1e-4) {
+    throw new Error(
+      `self-test PEPE ratio drift: old=${pepeRatioOld} new=${pepeRatioNew} top=${pepe.top} bottom=${pepe.bottom}`,
+    );
+  }
+  const pepeErr = midError(pepe.top, pepe.bottom, 0.0000036902, "geometric");
+  if (!(pepeErr != null && pepeErr < MAX_MID_ERR)) {
+    throw new Error(`self-test PEPE geo midError: got ${pepeErr}`);
+  }
+  // Arithmetic still preserves absolute width.
+  const ar = recenterRange(10, "12", "8", 4, "arithmetic");
+  if (ar.mode !== "arithmetic-ui" || ar.top !== "12" || ar.bottom !== "8") {
+    throw new Error(`self-test arith recenter: mode=${ar.mode} top=${ar.top} bottom=${ar.bottom}`);
+  }
+  if (copyRow(350) !== 350) {
+    throw new Error(`self-test copyRow 350: got ${copyRow(350)}`);
+  }
+  if (copyRow(175) !== 175) {
+    throw new Error(`self-test copyRow 175: got ${copyRow(175)}`);
+  }
+  if (copyRow("350") !== 350) {
+    throw new Error(`self-test copyRow "350": got ${copyRow("350")}`);
+  }
+  if (copyRow(1) !== 60 || copyRow(null) !== 60) {
+    throw new Error("self-test copyRow fallback to 60 failed");
+  }
+  if (copyRow(999) !== 500) {
+    throw new Error(`self-test copyRow cap: got ${copyRow(999)}`);
+  }
+
   console.log("self-test ok");
 }
 
@@ -656,6 +770,30 @@ async function resolveCurrentPrice(base, quote, d) {
   const open = toNum(d.openPrice ?? d.open_price ?? d.initPrice);
   if (open > 0) return { price: open, source: "bot.openPrice" };
   return { price: null, source: null };
+}
+
+async function loadMarketSpec(base, quote) {
+  const bare = String(base).replace(/\.PERP$/i, "");
+  const symbol = `${bare}_${quote}_PERP`;
+  try {
+    const info = await publicGet("/api/v1/common/symbols", `symbols=${symbol}`);
+    const row = info?.data?.symbols?.[0];
+    if (row) {
+      return {
+        marketSymbol: row.symbol || symbol,
+        quotePrecision: toNum(row.quotePrecision),
+        quoteStep: row.quoteStep != null ? String(row.quoteStep) : null,
+      };
+    }
+  } catch (_) {}
+  return { marketSymbol: symbol, quotePrecision: null, quoteStep: null };
+}
+
+function actorMeta() {
+  return {
+    githubAccount: process.env.GITHUB_REPOSITORY_OWNER || null,
+    githubRepo: process.env.GITHUB_REPOSITORY || null,
+  };
 }
 
 async function loadFuturesDetail(buOrderId, fallback) {
@@ -774,40 +912,49 @@ async function run() {
     };
   }
 
+  const market = await loadMarketSpec(base, quote);
   const gridType = String(d.grid_type || d.gridType || "geometric").toLowerCase();
-  let rowCount = Number(d.row) || 60;
+  const templateRow = Number(d.row);
+  const rowCount = copyRow(d.row);
   // Prefer bot top/bottom (already exchange-validated). currentPrice often
   // carries extra float digits from closedPrice and inflates quote precision.
   let decimals = priceDecimals(d.top, d.bottom);
   if (decimals === 0) decimals = priceDecimals(String(currentPrice));
+  if (market.quotePrecision > 0) {
+    decimals = decimals > 0
+      ? Math.min(decimals, market.quotePrecision)
+      : market.quotePrecision;
+  }
   const oldTop = String(d.top);
   const oldBottom = String(d.bottom);
-  const oldMid = arithMid(oldTop, oldBottom);
+  const oldMid = rangeMid(oldTop, oldBottom, gridType);
 
-  const recentered = recenterRange(currentPrice, oldTop, oldBottom, decimals);
+  const recentered = recenterRange(currentPrice, oldTop, oldBottom, decimals, gridType);
   if (!recentered.ok) {
     return {
       message: "Recenter failed — skip create",
       pair: `${base}_${quote}`,
       currentPrice,
       priceSource,
-      oldRange: { top: oldTop, bottom: oldBottom, mid: oldMid },
+      ...market,
+      oldRange: { top: oldTop, bottom: oldBottom, mid: oldMid, gridType, row: templateRow },
     };
   }
 
   let top = recentered.top;
   let bottom = recentered.bottom;
-  let newMid = arithMid(top, bottom);
-  let midErr = midError(top, bottom, currentPrice);
+  let newMid = rangeMid(top, bottom, gridType);
+  let midErr = midError(top, bottom, currentPrice, gridType);
   if (midErr != null && midErr > MAX_MID_ERR) {
     return {
       message: "Recenter mid off price — skip create",
       pair: `${base}_${quote}`,
       currentPrice,
       priceSource,
+      ...market,
       newMid,
       midErr,
-      range: { top, bottom, gridType },
+      range: { top, bottom, gridType, row: rowCount },
     };
   }
 
@@ -908,29 +1055,19 @@ async function run() {
     // until the exchange accepts (future-proof for any pair/tick size).
     if (checkRaw && checkRaw.result === false && isQuotePrecisionError(String(checkRaw.message || ""))) {
       for (let dp = Math.max(0, decimals - 1); dp >= 0; dp--) {
-        const again = recenterRange(currentPrice, oldTop, oldBottom, dp);
+        const again = recenterRange(currentPrice, oldTop, oldBottom, dp, gridType);
         if (!again.ok) continue;
         top = again.top;
         bottom = again.bottom;
         decimals = dp;
-        newMid = arithMid(top, bottom);
-        midErr = midError(top, bottom, currentPrice);
+        newMid = rangeMid(top, bottom, gridType);
+        midErr = midError(top, bottom, currentPrice, gridType);
         try {
           lastCheckBody = { base, quote, buOrderData: buildCheckBuOrderData() };
           checkRaw = await signedPost("/api/v1/bot/orders/futuresGrid/checkParams", lastCheckBody);
         } catch (_) {}
         if (checkRaw && checkRaw.result !== false) break;
         if (!isQuotePrecisionError(String(checkRaw?.message || ""))) break;
-      }
-    }
-    if (checkRaw && checkRaw.result === false) {
-      const msg2 = String(checkRaw.message || "");
-      if (/grid profit per volume|grid price duplicated|reduce row/i.test(msg2) && rowCount > 20) {
-        rowCount = Math.max(20, Math.floor(rowCount / 2));
-        try {
-          lastCheckBody = { base, quote, buOrderData: buildCheckBuOrderData() };
-          checkRaw = await signedPost("/api/v1/bot/orders/futuresGrid/checkParams", lastCheckBody);
-        } catch (_) {}
       }
     }
     if (checkRaw && checkRaw.result === false) {
@@ -943,7 +1080,9 @@ async function run() {
         lastProfit: profit,
         currentPrice,
         priceSource,
+        ...market,
         newRange: { top, bottom, mid: newMid, gridType, row: rowCount },
+        templateRow,
         investment,
         isCoinMargined,
         checkBody: lastCheckBody,
@@ -986,12 +1125,14 @@ async function run() {
     recenterMode: recentered.mode,
     currentPrice,
     priceSource,
-    oldRange: { top: oldTop, bottom: oldBottom, mid: oldMid },
+    ...market,
+    oldRange: { top: oldTop, bottom: oldBottom, mid: oldMid, gridType, row: templateRow },
     newRange: { top, bottom, mid: newMid, gridType, row: rowCount, priceDecimals: decimals },
+    templateRow,
     createdRange: {
       top: createdTop,
       bottom: createdBottom,
-      mid: arithMid(createdTop, createdBottom),
+      mid: rangeMid(createdTop, createdBottom, gridType),
     },
     midErrorPct: midErr != null ? midErr * 100 : null,
     investment,
@@ -1008,11 +1149,12 @@ async function run() {
 
 run()
   .then((result) => {
-    console.log(JSON.stringify(result, null, 2));
+    const out = { ...actorMeta(), ...result };
+    console.log(JSON.stringify(out, null, 2));
     if (
-      result.message === "CREATE FAILED" ||
-      String(result.message || "").startsWith("CREATE FAILED") ||
-      result.message === "Error"
+      out.message === "CREATE FAILED" ||
+      String(out.message || "").startsWith("CREATE FAILED") ||
+      out.message === "Error"
     ) {
       process.exit(1);
     }
@@ -1020,7 +1162,12 @@ run()
   .catch((e) => {
     console.error(
       JSON.stringify(
-        { message: "Error", status: e.status || null, error: e.response?.data || e.message },
+        {
+          ...actorMeta(),
+          message: "Error",
+          status: e.status || null,
+          error: e.response?.data || e.message,
+        },
         null,
         2,
       ),
