@@ -1,22 +1,98 @@
 name: Pionex grid restarter
+
 on:
-  # Trigger manually or from an external signal (workflow_dispatch).
+  # Best-effort schedule (~every 5 min). GitHub can delay; for tighter timing
+  # also fire workflow_dispatch from an external cron (cron-job.org) with a PAT.
+  schedule:
+    - cron: "3,8,13,18,23,28,33,38,43,48,53,58 * * * *"
   workflow_dispatch:
+
 concurrency:
   group: pionex-grid-restarter
   cancel-in-progress: true
+
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v5
+
       - uses: actions/setup-node@v5
         with:
           node-version: "22"
+
       # Fail closed: never talk to Pionex if the profit-filter self-test regresses.
-      - run: node pionex-restarter.mjs --self-test
-      - run: node pionex-restarter.mjs
+      - name: Self-test
+        run: node pionex-restarter.mjs --self-test
+
+      - name: Run restarter
+        id: restarter
         env:
           PIONEX_API_KEY: ${{ secrets.PIONEX_API_KEY }}
           PIONEX_API_SECRET: ${{ secrets.PIONEX_API_SECRET }}
+        run: |
+          set -o pipefail
+          {
+            echo "githubAccount=${GITHUB_REPOSITORY_OWNER}"
+            echo "githubRepo=${GITHUB_REPOSITORY}"
+            echo "runAt=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            stdbuf -oL -eL node pionex-restarter.mjs
+          } > run-result.txt 2>&1
+          EXIT=$?
+          cat run-result.txt
+          echo "exitCode=$EXIT" >> run-result.txt
+          exit $EXIT
+
+      - name: Job summary
+        if: always()
+        run: |
+          {
+            echo "### What happened"
+            echo ""
+            echo "- **Account:** \`${{ github.repository_owner }}\`"
+            echo "- **Repo:** \`${{ github.repository }}\`"
+            echo "- **Run:** [#${{ github.run_number }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})"
+            echo ""
+
+            if [ ! -f run-result.txt ]; then
+              echo "**Result:** No run-result.txt was produced (step may have failed before the script ran)."
+            else
+              if grep -qiE 'BOT CREATED|created.*bot|createResult.*true' run-result.txt; then
+                echo "**Result:** Bot was created (restart succeeded)."
+              elif grep -qiE 'Already running|running bot|skip \(restart-only' run-result.txt; then
+                echo "**Result:** Skipped — a bot is already running (restart-only mode)."
+              elif grep -qiE 'not profitable|Last bot was not profitable|loss_stop|stop.loss' run-result.txt; then
+                echo "**Result:** Skipped — last finished bot was not treated as profitable."
+              elif grep -qiE 'checkParams failed|BOT_INVALID_ARGUMENT|grid profit per volume' run-result.txt; then
+                echo "**Result:** Tried to recreate but checkParams rejected the params (see key lines below)."
+              elif grep -qiE 'BOT_INTERNAL_ERROR|CREATE FAILED|create failed' run-result.txt; then
+                echo "**Result:** Create/API error (see key lines below)."
+              elif grep -qiE 'no finished|no template|nothing to restart' run-result.txt; then
+                echo "**Result:** Nothing to restart (no suitable finished bot)."
+              elif [ "$(wc -c < run-result.txt)" -lt 80 ]; then
+                echo "**Result:** Script exited almost immediately with little output."
+              else
+                echo "**Result:** Run finished; see key lines / full output below."
+              fi
+
+              echo ""
+              echo "**Key lines from script:**"
+              echo ""
+              echo '```'
+              grep -iE 'BOT CREATED|Already running|not profitable|skip|checkParams|created|failed|profit|pair|message|githubAccount|githubRepo|exitCode|error|range|row|investment' run-result.txt | tail -20 || cat run-result.txt
+              echo '```'
+            fi
+
+            echo ""
+            echo "Full capture is also in the \`run-result-*.txt\` artifact."
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload run result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: run-result-${{ github.run_id }}
+          path: run-result.txt
+          retention-days: 14
+          if-no-files-found: warn
