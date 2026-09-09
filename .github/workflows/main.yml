@@ -1,4 +1,4 @@
-name: Pionex grid restarter
+name: Pionex grid restarter — CRON (LIVE)
 
 env:
   HV_THRESHOLD: "21"
