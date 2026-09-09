@@ -35,33 +35,27 @@ jobs:
         shell: bash
         run: |
           set +e
-
           node hv-gate.mjs | tee hv-gate-result.txt
-
-          HV_EXIT=${PIPESTATUS[0]}
-
-          if [ "$HV_EXIT" -eq 10 ]; then
+          EXIT=${PIPESTATUS[0]}
+          if [ "$EXIT" -eq 10 ]; then
             echo "HV_ALLOWED=false" >> "$GITHUB_ENV"
             echo "HV gate blocked or failed closed; restart will be skipped."
             exit 0
           fi
-
-          if [ "$HV_EXIT" -ne 0 ]; then
-            echo "Unexpected HV gate failure: $HV_EXIT"
-            exit "$HV_EXIT"
+          if [ "$EXIT" -ne 0 ]; then
+            echo "HV gate returned unexpected exit code $EXIT; failing closed."
+            exit "$EXIT"
           fi
-
           echo "HV_ALLOWED=true" >> "$GITHUB_ENV"
 
       - name: Run restarter
-        if: env.HV_ALLOWED == 'true'
         id: restarter
+        if: env.HV_ALLOWED == 'true'
         env:
           PIONEX_API_KEY: ${{ secrets.PIONEX_API_KEY }}
           PIONEX_API_SECRET: ${{ secrets.PIONEX_API_SECRET }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
-        shell: bash
         run: |
           set -o pipefail
           {
