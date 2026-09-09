@@ -1,0 +1,60 @@
+name: hotfix-mid-err
+on:
+  workflow_dispatch:
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+      - name: Bump mid guard to 2% and update job summary
+        run: |
+          set -e
+          # Script: 0.5% -> 2%
+          sed -i 's/const MAX_MID_ERR = 0.005; \/\/ 0.5% — refuse create if mid still off/const MAX_MID_ERR = 0.02; \/\/ 2% - altcoin volatility + formatPrice rounding on dense geometric grids/' pionex-restarter.mjs
+          # Fallback if em-dash variant already changed wording
+          if ! grep -q 'MAX_MID_ERR = 0.02' pionex-restarter.mjs; then
+            sed -i 's/const MAX_MID_ERR = 0.005;.*/const MAX_MID_ERR = 0.02; \/\/ 2% - altcoin volatility + formatPrice rounding on dense geometric grids/' pionex-restarter.mjs
+          fi
+          grep -n 'MAX_MID_ERR' pionex-restarter.mjs
+          node --check pionex-restarter.mjs
+          node pionex-restarter.mjs --self-test
+
+          # Workflow: explicit mid-off Result line + key-line grep
+          WF=.github/workflows/main.yml
+          if ! grep -q 'mid off price' "$WF"; then
+            python3 - <<'PY'
+          from pathlib import Path
+          p = Path(".github/workflows/main.yml")
+          t = p.read_text()
+          old = """              elif grep -qiE 'checkParams failed|BOT_INVALID_ARGUMENT|grid profit per volume' run-result.txt; then
+                echo "**Result:** Tried to recreate but checkParams rejected the params (see key lines below)."""
+          new = """              elif grep -qiE 'mid off price|Recenter mid off' run-result.txt; then
+                echo "**Result:** Skipped — recentered mid still too far from live price (tolerance guard)."
+              elif grep -qiE 'checkParams failed|BOT_INVALID_ARGUMENT|grid profit per volume' run-result.txt; then
+                echo "**Result:** Tried to recreate but checkParams rejected the params (see key lines below)."""
+          if old not in t:
+              raise SystemExit("workflow pattern not found")
+          t = t.replace(old, new, 1)
+          old_grep = "grep -iE 'BOT CREATED|Already running|not profitable|skip|checkParams|created|failed|profit|pair|message|githubAccount|githubRepo|exitCode|error|range|row|investment'"
+          new_grep = "grep -iE 'BOT CREATED|Already running|not profitable|skip|checkParams|created|failed|profit|pair|message|githubAccount|githubRepo|exitCode|error|range|row|investment|mid off|midErr'"
+          if old_grep not in t:
+              raise SystemExit("grep pattern not found")
+          t = t.replace(old_grep, new_grep, 1)
+          p.write_text(t)
+          print("workflow updated")
+          PY
+          fi
+          grep -n 'mid off' "$WF" || true
+      - name: Commit
+        run: |
+          git config user.name "incrementallyimprove-creator"
+          git config user.email "incrementallyimprove@gmail.com"
+          git add pionex-restarter.mjs .github/workflows/main.yml
+          git status
+          git commit -m "relax mid-error guard to 2% for altcoin volatility; clearer job summary for mid-off"
+          git push
