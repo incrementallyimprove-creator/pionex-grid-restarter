@@ -20,10 +20,6 @@ const replacements = [
     'function isQuotePrecisionError(msg) {\n  return /not match quote precision/i.test(String(msg || ""));\n}\n\n/** True when Pionex rejects a dense grid because net grid profit per volume is negative. */\nfunction isGridProfitVolumeError(msg) {\n  return /grid profit per volume less than 0/i.test(String(msg || ""));\n}',
   ],
   [
-    '  5) copy grids / TP / SL / leverage / trend EXACTLY\n//      never cut `row` for "grid profit per volume" — exchange gridProfit\n//      already includes fees; a profitable template is copied as-is',
-    '  5) copy grids / TP / SL / leverage / trend EXACTLY\n//      keep the template row count when Pionex accepts it; if checkParams\n//      specifically rejects "grid profit per volume less than 0", adaptively\n//      step row downward until the exchange accepts the same range/settings',
-  ],
-  [
     '  const templateRow = Number(d.row);\n  const rowCount = copyRow(d.row);',
     '  const templateRow = Number(d.row);\n  let rowCount = copyRow(d.row);',
   ],
