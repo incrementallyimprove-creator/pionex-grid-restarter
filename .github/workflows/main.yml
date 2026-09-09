@@ -61,6 +61,8 @@ jobs:
                 echo "**Result:** Skipped — a bot is already running (restart-only mode)."
               elif grep -qiE 'not profitable|Last bot was not profitable|loss_stop|stop.loss' run-result.txt; then
                 echo "**Result:** Skipped — last finished bot was not treated as profitable."
+              elif grep -qiE 'mid off price|Recenter mid off' run-result.txt; then
+                echo "**Result:** Skipped — recentered mid still too far from live price (tolerance guard)."
               elif grep -qiE 'checkParams failed|BOT_INVALID_ARGUMENT|grid profit per volume' run-result.txt; then
                 echo "**Result:** Tried to recreate but checkParams rejected the params (see key lines below)."
               elif grep -qiE 'BOT_INTERNAL_ERROR|CREATE FAILED|create failed' run-result.txt; then
@@ -77,7 +79,7 @@ jobs:
               echo "**Key lines from script:**"
               echo ""
               echo '```'
-              grep -iE 'BOT CREATED|Already running|not profitable|skip|checkParams|created|failed|profit|pair|message|githubAccount|githubRepo|exitCode|error|range|row|investment' run-result.txt | tail -20 || cat run-result.txt
+              grep -iE 'BOT CREATED|Already running|not profitable|skip|checkParams|created|failed|profit|pair|message|githubAccount|githubRepo|exitCode|error|range|row|investment|mid off|midErr' run-result.txt | tail -20 || cat run-result.txt
               echo '```'
             fi
 
