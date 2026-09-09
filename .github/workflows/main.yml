@@ -1,0 +1,134 @@
+name: Pionex grid restarter
+
+env:
+  HV_THRESHOLD: "21"
+
+on:
+  # Compatibility entry point for the existing external cron-job.org dispatch.
+  # Keep this workflow_dispatch-only so timing remains owned by cron-job.org.
+  workflow_dispatch:
+
+concurrency:
+  group: pionex-grid-restarter
+  cancel-in-progress: true
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+
+      # Apply the narrow adaptive-row runtime patch. The committed restarter
+      # remains unchanged; 500 is still the first attempt and only the exact
+      # Pionex grid-profit validation error can trigger row reduction.
+      - name: Adaptive row fallback patch
+        run: node adaptive-row-fallback.mjs --patch
+
+      # Fail closed: never talk to Pionex if the profit-filter self-test regresses.
+      - name: Self-test
+        run: node pionex-restarter.mjs --self-test
+
+      - name: HV safety gate
+        id: hv_gate
+        env:
+          PIONEX_API_KEY: ${{ secrets.PIONEX_API_KEY }}
+          PIONEX_API_SECRET: ${{ secrets.PIONEX_API_SECRET }}
+          HV_THRESHOLD: ${{ env.HV_THRESHOLD }}
+        shell: bash
+        run: |
+          set +e
+          node hv-gate.mjs | tee hv-gate-result.txt
+          EXIT=${PIPESTATUS[0]}
+          if [ "$EXIT" -eq 10 ]; then
+            echo "HV_ALLOWED=false" >> "$GITHUB_ENV"
+            echo "HV gate blocked or failed closed; restart will be skipped."
+            exit 0
+          fi
+          if [ "$EXIT" -ne 0 ]; then
+            echo "HV gate returned unexpected exit code $EXIT; failing closed."
+            exit "$EXIT"
+          fi
+          echo "HV_ALLOWED=true" >> "$GITHUB_ENV"
+
+      - name: Run restarter
+        id: restarter
+        if: env.HV_ALLOWED == 'true'
+        env:
+          PIONEX_API_KEY: ${{ secrets.PIONEX_API_KEY }}
+          PIONEX_API_SECRET: ${{ secrets.PIONEX_API_SECRET }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
+        run: |
+          set -o pipefail
+          {
+            echo "githubAccount=${GITHUB_REPOSITORY_OWNER}"
+            echo "githubRepo=${GITHUB_REPOSITORY}"
+            echo "runAt=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            stdbuf -oL -eL node pionex-restarter.mjs
+          } > run-result.txt 2>&1
+          EXIT=$?
+          cat run-result.txt
+          echo "exitCode=$EXIT" >> run-result.txt
+          exit $EXIT
+
+      - name: Job summary
+        if: always()
+        run: |
+          {
+            echo "### What happened"
+            echo ""
+            echo "- **Account:** \`${{ github.repository_owner }}\`"
+            echo "- **Repo:** \`${{ github.repository }}\`"
+            echo "- **Run:** [#${{ github.run_number }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})"
+            echo ""
+
+            if [ ! -f run-result.txt ]; then
+              echo "**Result:** No run-result.txt was produced (step may have failed before the script ran)."
+            else
+              if grep -qiE 'BOT CREATED|created.*bot|createResult.*true' run-result.txt; then
+                echo "**Result:** Bot was created (restart succeeded)."
+              elif grep -qiE 'Already running|running bot|skip \(restart-only' run-result.txt; then
+                echo "**Result:** Skipped — a bot is already running (restart-only mode)."
+              elif grep -qiE 'not profitable|Last bot was not profitable|loss_stop|stop.loss' run-result.txt; then
+                echo "**Result:** Skipped — last finished bot was not treated as profitable."
+              elif grep -qiE 'mid off price|Recenter mid off' run-result.txt; then
+                echo "**Result:** Skipped — recentered mid still too far from live price (tolerance guard)."
+              elif grep -qiE 'adaptiveRowFallback.*selectedRow|adaptive row fallback' run-result.txt; then
+                echo "**Result:** Bot used the adaptive row fallback and found an exchange-valid grid density."
+              elif grep -qiE 'checkParams failed|BOT_INVALID_ARGUMENT|grid profit per volume' run-result.txt; then
+                echo "**Result:** Tried to recreate but checkParams rejected the params (see key lines below)."
+              elif grep -qiE 'BOT_INTERNAL_ERROR|CREATE FAILED|create failed' run-result.txt; then
+                echo "**Result:** Create/API error (see key lines below)."
+              elif grep -qiE 'no finished|no template|nothing to restart' run-result.txt; then
+                echo "**Result:** Nothing to restart (no suitable finished bot)."
+              elif [ "$(wc -c < run-result.txt)" -lt 80 ]; then
+                echo "**Result:** Script exited almost immediately with little output."
+              else
+                echo "**Result:** Run finished; see key lines / full output below."
+              fi
+
+              echo ""
+              echo "**Key lines from script:**"
+              echo ""
+              echo '```'
+              grep -iE 'BOT CREATED|Already running|not profitable|skip|checkParams|created|failed|profit|pair|message|githubAccount|githubRepo|exitCode|error|range|row|investment|mid off|midErr|adaptiveRowFallback|selectedRow|attemptedRows' run-result.txt | tail -30 || cat run-result.txt
+              echo '```'
+            fi
+
+            echo ""
+            echo "Full capture is also in the \`run-result-*.txt\` artifact."
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload run result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: run-result-${{ github.run_id }}
+          path: run-result.txt
+          retention-days: 14
+          if-no-files-found: warn
