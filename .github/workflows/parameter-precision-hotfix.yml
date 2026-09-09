@@ -1,0 +1,141 @@
+name: parameter-precision-hotfix
+
+on:
+  workflow_dispatch:
+
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+
+      - name: Patch geometric range generation
+        shell: bash
+        run: |
+          set -e
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("pionex-restarter.mjs")
+          s = p.read_text()
+
+          old = '''function midError(top, bottom, price, gridType) {
+            const mid = rangeMid(top, bottom, gridType);
+            const px = toNum(price);
+            if (mid == null || !(px > 0)) return null;
+            return Math.abs(mid - px) / px;
+          }
+          '''
+
+          new = '''const GRID_PROFIT_RETRY_RE = /grid profit per volume less than 0/i;
+          const GRID_RANGE_WIDEN_STEP = 1.01;
+          const GRID_RANGE_WIDEN_MAX = 25;
+
+          function midError(top, bottom, price, gridType) {
+            const mid = rangeMid(top, bottom, gridType);
+            const px = toNum(price);
+            if (mid == null || !(px > 0)) return null;
+            return Math.abs(mid - px) / px;
+          }
+
+          // Pionex validates every generated grid level after applying the symbol's
+          // price precision/tick size. A dense geometric range can therefore look
+          // valid at the endpoints while some individual 500-grid intervals become
+          // too small after rounding and produce non-positive grid profit.
+          // Keep the validated row count unchanged; widen only the generated range,
+          // centered on live price, and let checkParams find the smallest accepted
+          // range. This is a parameter-generation safeguard, not a row reduction.
+          function widenGeometricRange(price, top, bottom, decimals, attempt) {
+            const px = toNum(price);
+            const t = toNum(top);
+            const b = toNum(bottom);
+            if (!(px > 0 && t > b && b > 0 && attempt > 0)) return null;
+            const baseFactor = Math.sqrt(t / b);
+            if (!(baseFactor > 1)) return null;
+            const factor = baseFactor * (GRID_RANGE_WIDEN_STEP ** attempt);
+            return {
+              ok: true,
+              mode: "geometric-widened-for-grid-profit",
+              top: formatPrice(px * factor, decimals),
+              bottom: formatPrice(px / factor, decimals),
+              mid: px,
+              factor,
+              attempt,
+              width: px * factor - px / factor,
+            };
+          }
+          '''
+
+          if old not in s:
+              raise SystemExit("Expected midError block not found")
+          s = s.replace(old, new, 1)
+
+          old2 = '''    // Quote price precision (top/bottom) — step down decimals and re-center
+              // until the exchange accepts (future-proof for any pair/tick size).
+              if (checkRaw && checkRaw.result === false && isQuotePrecisionError(String(checkRaw.message || ""))) {
+          '''
+
+          new2 = '''    // Pionex grid-profit validation after symbol-price rounding. For dense
+              // geometric grids, widening the range is safer than reducing row count.
+              if (checkRaw && checkRaw.result === false && GRID_PROFIT_RETRY_RE.test(String(checkRaw.message || "")) && isGeometric(gridType)) {
+                const initialTop = top;
+                const initialBottom = bottom;
+                for (let attempt = 1; attempt <= GRID_RANGE_WIDEN_MAX; attempt++) {
+                  const again = widenGeometricRange(currentPrice, initialTop, initialBottom, decimals, attempt);
+                  if (!again?.ok) continue;
+                  const candidateErr = midError(again.top, again.bottom, currentPrice, gridType);
+                  if (candidateErr != null && candidateErr > MAX_MID_ERR) break;
+
+                  top = again.top;
+                  bottom = again.bottom;
+                  newMid = rangeMid(top, bottom, gridType);
+                  midErr = candidateErr;
+                  lastCheckBody = { base, quote, buOrderData: buildCheckBuOrderData() };
+                  try {
+                    checkRaw = await signedPost("/api/v1/bot/orders/futuresGrid/checkParams", lastCheckBody);
+                  } catch (_) {}
+
+                  console.log(JSON.stringify({
+                    parameterGeneration: "widen-for-grid-profit",
+                    attempt,
+                    top,
+                    bottom,
+                    row: rowCount,
+                    gridType,
+                    checkMessage: checkRaw?.message || null,
+                  }));
+
+                  if (checkRaw && checkRaw.result !== false) break;
+                  if (!(checkRaw && GRID_PROFIT_RETRY_RE.test(String(checkRaw.message || "")))) break;
+                }
+              }
+
+              // Quote price precision (top/bottom) — step down decimals and re-center
+              // until the exchange accepts (future-proof for any pair/tick size).
+              if (checkRaw && checkRaw.result === false && isQuotePrecisionError(String(checkRaw.message || ""))) {
+          '''
+
+          if old2 not in s:
+              raise SystemExit("Expected precision section not found")
+          s = s.replace(old2, new2, 1)
+
+          p.write_text(s)
+          PY
+
+          node --check pionex-restarter.mjs
+          node pionex-restarter.mjs --self-test
+          grep -n "GRID_RANGE_WIDEN\|widenGeometricRange\|widen-for-grid-profit" pionex-restarter.mjs
+
+      - name: Commit hotfix
+        run: |
+          git config user.name "incrementallyimprove-creator"
+          git config user.email "incrementallyimprove@gmail.com"
+          git add pionex-restarter.mjs
+          git diff --cached --stat
+          git diff --cached -- pionex-restarter.mjs | sed -n '1,260p'
+          git commit -m "fix dense geometric grid parameter generation" || echo "no change"
+          git push
