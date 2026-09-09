@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 
 const FILE = "pionex-restarter.mjs";
 const APPLY = process.argv.includes("--patch");
+const ROW_FALLBACK_STEP = 25;
 
 if (!APPLY) {
   console.log("adaptive-row-fallback: use --patch to apply the runtime patch");
@@ -13,7 +14,7 @@ let s = readFileSync(FILE, "utf8");
 const replacements = [
   [
     'const ROW_MIN = 2;\nconst ROW_MAX = 500;',
-    'const ROW_MIN = 2;\nconst ROW_MAX = 500;\nconst ROW_FALLBACK_STEP = 25;',
+    `const ROW_MIN = 2;\nconst ROW_MAX = 500;\nconst ROW_FALLBACK_STEP = ${ROW_FALLBACK_STEP};`,
   ],
   [
     'function isQuotePrecisionError(msg) {\n  return /not match quote precision/i.test(String(msg || ""));\n}',
