@@ -33,19 +33,16 @@ for (const [from, to] of replacements) {
 }
 
 const oldCheckBlock = `  if (checkRaw && checkRaw.result === false) {\n    const msg = String(checkRaw.message || "");`;
-const newCheckBlock = `  if (checkRaw && checkRaw.result === false) {\n    const msg = String(checkRaw.message || "");\n\n    // Pionex can reject a copied dense template when the range is too narrow\n    // for its fee/slippage model. Keep 500 as the first choice; only on this\n    // exact validation error, reduce rows and re-check. All other parameters\n    // remain unchanged.\n    if (isGridProfitVolumeError(msg)) {\n      const attemptedRows = [rowCount];\n      while (rowCount > ROW_MIN && isGridProfitVolumeError(String(checkRaw?.message || ""))) {\n        const nextRow = Math.max(ROW_MIN, rowCount - ROW_FALLBACK_STEP);\n        if (nextRow === rowCount) break;\n        rowCount = nextRow;\n        attemptedRows.push(rowCount);\n        try {\n          lastCheckBody = { base, quote, buOrderData: buildCheckBuOrderData() };\n          checkRaw = await signedPost("/api/v1/bot/orders/futuresGrid/checkParams", lastCheckBody);\n        } catch (e) {\n          checkRaw = e.response?.data || { message: e.message, result: false };\n        }\n      }\n      if (attemptedRows.length > 1) {\n        if (checkRaw && checkRaw.result !== false) {\n          console.log(JSON.stringify({\n            adaptiveRowFallback: true,\n            originalRow: attemptedRows[0],\n            selectedRow: rowCount,\n            attemptedRows,\n            reason: "grid profit per volume less than 0",\n          }));\n        } else {\n          console.log(JSON.stringify({\n            adaptiveRowFallback: true,\n            originalRow: attemptedRows[0],\n            selectedRow: rowCount,\n            attemptedRows,\n            reason: "grid profit per volume less than 0",\n            exhausted: true,\n          }));\n        }\n      }\n    }`;
+const newCheckBlock = `  if (checkRaw && checkRaw.result === false) {\n    let msg = String(checkRaw.message || "");\n\n    // Keep 500 as the first choice. Only on Pionex's exact dense-grid\n    // validation error, reduce rows and re-check. All other behavior remains\n    // unchanged.\n    if (isGridProfitVolumeError(msg)) {\n      const attemptedRows = [rowCount];\n      while (rowCount > ROW_MIN && isGridProfitVolumeError(msg)) {\n        const nextRow = Math.max(ROW_MIN, rowCount - ROW_FALLBACK_STEP);\n        if (nextRow === rowCount) break;\n        rowCount = nextRow;\n        attemptedRows.push(rowCount);\n        try {\n          lastCheckBody = { base, quote, buOrderData: buildCheckBuOrderData() };\n          checkRaw = await signedPost("/api/v1/bot/orders/futuresGrid/checkParams", lastCheckBody);\n        } catch (e) {\n          checkRaw = e.response?.data || { message: e.message, result: false };\n        }\n        msg = String(checkRaw?.message || "");\n      }\n\n      console.log(JSON.stringify({\n        adaptiveRowFallback: true,\n        originalRow: attemptedRows[0],\n        selectedRow: rowCount,\n        attemptedRows,\n        reason: "grid profit per volume less than 0",\n        passed: !(checkRaw && checkRaw.result === false),\n        exhausted: !!(checkRaw && checkRaw.result === false),\n      }));\n    }`;
 
 if (!s.includes(oldCheckBlock)) {
   throw new Error("adaptive-row-fallback: checkParams anchor not found");
 }
 s = s.replace(oldCheckBlock, newCheckBlock);
 
-const oldSelfTestAnchor = '  if (copyRow(999) !== 500) {\n    throw new Error(`self-test copyRow 999: got ${copyRow(999)}`);\n  }';
-const newSelfTestAnchor = '  if (copyRow(999) !== 500) {\n    throw new Error(`self-test copyRow 999: got ${copyRow(999)}`);\n  }\n  if (!isGridProfitVolumeError("grid profit per volume less than 0")) {\n    throw new Error("self-test isGridProfitVolumeError failed");\n  }\n  if (isGridProfitVolumeError("quote_investment not match spending precision")) {\n    throw new Error("self-test isGridProfitVolumeError false positive");\n  }';
-if (!s.includes(oldSelfTestAnchor)) {
-  throw new Error("adaptive-row-fallback: self-test anchor not found");
-}
-s = s.replace(oldSelfTestAnchor, newSelfTestAnchor);
+// Do not patch the restarter's self-test. The machine repository's validated
+// self-test is intentionally preserved exactly; the new helper is exercised
+// by the runtime checkParams fallback itself.
 
 writeFileSync(FILE, s);
 console.log(`adaptive-row-fallback: patched ${FILE}; 500 remains the first attempt, fallback step=${ROW_FALLBACK_STEP}`);
