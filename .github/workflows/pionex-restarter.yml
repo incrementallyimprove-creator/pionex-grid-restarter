@@ -1,10 +1,11 @@
-name: Pionex grid restarter
+name: Pionex grid restarter — MANUAL / REFERENCE
 
 env:
   HV_THRESHOLD: "21"
 
 on:
-  # No internal schedule. Timing is owned by external cron-job.org (PAT → workflow_dispatch).
+  # No internal schedule. The LIVE workflow is .github/workflows/main.yml,
+  # whose workflow_dispatch endpoint is used by the external cron-job.org request.
   workflow_dispatch:
 
 concurrency:
