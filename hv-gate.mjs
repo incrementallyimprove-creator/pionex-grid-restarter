@@ -6,9 +6,10 @@
 // The gate:
 //   1) finds the most recently closed/finished bot,
 //   2) identifies its pair,
-//   3) fetches 61 one-minute futures candles for that pair,
-//   4) calculates 60 one-minute log returns,
-//   5) blocks restart when HV >= HV_THRESHOLD.
+//   3) resolves the canonical Pionex PERP symbol dynamically from the public symbol list,
+//   4) fetches 61 one-minute futures candles for that canonical symbol,
+//   5) calculates 60 one-minute log returns,
+//   6) blocks restart when HV >= HV_THRESHOLD.
 //
 // This file does NOT create, modify, or restart any bot.
 
@@ -104,6 +105,83 @@ function normalizePart(value) {
     .replace(/-PERP$/i, "");
 }
 
+function normalizeName(value) {
+  return String(value || "")
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, "");
+}
+
+function symbolList(r) {
+  return Array.isArray(r?.data?.symbols) ? r.data.symbols : [];
+}
+
+function extractBotSymbol(bot) {
+  const values = [bot?.symbol, bot?.displaySymbol, bot?.contractSymbol, bot?.pair];
+  for (const value of values) {
+    const s = String(value || "").trim();
+    if (s) return s.toUpperCase();
+  }
+  return null;
+}
+
+async function resolveCanonicalPerpSymbol(lastBot, base, quote) {
+  const symbolsResponse = await request(
+    "GET",
+    "/api/v1/common/symbols",
+    "type=PERP&status=TRADING",
+    "",
+    false,
+  );
+
+  if (!symbolsResponse?.result) {
+    throw new Error("common symbols response was not successful");
+  }
+
+  const symbols = symbolList(symbolsResponse);
+  if (!symbols.length) {
+    throw new Error("no TRADING PERP symbols returned by common symbols endpoint");
+  }
+
+  const botSymbol = extractBotSymbol(lastBot);
+  const normalizedBotSymbol = normalizePart(botSymbol);
+  if (normalizedBotSymbol) {
+    const direct = symbols.find((x) => normalizePart(x?.symbol) === normalizedBotSymbol);
+    if (direct?.symbol) {
+      return { symbol: String(direct.symbol), source: "finished-bot-symbol" };
+    }
+  }
+
+  const candidates = symbols.filter((x) => {
+    const xQuote = normalizePart(x?.quoteCurrency);
+    const xBase = normalizePart(x?.baseCurrency);
+    return xQuote === quote && (xBase === base || normalizeName(x?.name) === normalizeName(base));
+  });
+
+  if (candidates.length === 1) {
+    return { symbol: String(candidates[0].symbol), source: "base/quote-or-name" };
+  }
+
+  const nameMatches = candidates.filter((x) => normalizeName(x?.name) === normalizeName(base));
+  if (nameMatches.length === 1) {
+    return { symbol: String(nameMatches[0].symbol), source: "display-name" };
+  }
+
+  const exactConstructed = symbols.filter(
+    (x) => normalizePart(x?.symbol) === `${base}_${quote}_PERP`,
+  );
+  if (exactConstructed.length === 1) {
+    return { symbol: String(exactConstructed[0].symbol), source: "canonical-construction" };
+  }
+
+  throw new Error(
+    `cannot resolve canonical PERP symbol for bot pair ${base}_${quote}; candidates=${candidates
+      .map((x) => x?.symbol)
+      .filter(Boolean)
+      .join(",") || "none"}`,
+  );
+}
+
 async function main() {
   if (!(HV_THRESHOLD > 0)) throw new Error(`Invalid HV_THRESHOLD=${HV_THRESHOLD}`);
 
@@ -128,7 +206,9 @@ async function main() {
     return 10;
   }
 
-  const symbol = `${base}_${quote}_PERP`;
+  const resolved = await resolveCanonicalPerpSymbol(lastBot, base, quote);
+  const symbol = resolved.symbol;
+
   const market = await request(
     "GET",
     "/api/v1/market/klines",
@@ -138,7 +218,7 @@ async function main() {
   );
 
   if (!market?.result || !Array.isArray(market?.data?.klines)) {
-    console.log(`HV_GATE=BLOCK reason=invalid_klines_response symbol=${symbol}`);
+    console.log(`HV_GATE=BLOCK reason=invalid_klines_response symbol=${symbol} resolveSource=${resolved.source}`);
     return 10;
   }
 
@@ -174,6 +254,7 @@ async function main() {
 
   console.log(`pair=${base}_${quote}`);
   console.log(`symbol=${symbol}`);
+  console.log(`symbolResolution=${resolved.source}`);
   console.log(`HV_60_1m=${hv.toFixed(6)}`);
   console.log(`threshold=${HV_THRESHOLD}`);
   console.log(`last_close=${latestClose}`);
