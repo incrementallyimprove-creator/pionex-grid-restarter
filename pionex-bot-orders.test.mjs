@@ -95,6 +95,18 @@ const empty = await fetchBotOrders(BOT_ORDER_STATUS.FINISHED, async () => ({
 }));
 assert.deepEqual(empty, { orders: [], pages: 1 });
 
+const nullEmptyPage = parseBotOrderPage({
+  result: true,
+  data: { results: null, nextPageToken: null, previousPageToken: null },
+});
+assert.deepEqual(nullEmptyPage, { results: [], nextPageToken: null });
+
+const nullEmptyList = await fetchBotOrders(BOT_ORDER_STATUS.RUNNING, async () => ({
+  result: true,
+  data: { results: null, nextPageToken: null, previousPageToken: null },
+}));
+assert.deepEqual(nullEmptyList, { orders: [], pages: 1 });
+
 assert.throws(
   () => parseBotOrderPage({ result: false, code: "AUTH_ERROR", message: "permission denied" }),
   /AUTH_ERROR.*permission denied/,

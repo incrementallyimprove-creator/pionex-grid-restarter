@@ -92,7 +92,11 @@ export function parseBotOrderPage(response) {
     ? response.data
     : response;
   const rawResults = data?.results !== undefined ? data.results : response?.results;
-  const results = normalizeResults(rawResults);
+  // Pionex returns result:true + results:null for a successful empty status list.
+  // This is distinct from a missing results field or an API-level failure.
+  const results = rawResults === null && response?.result === true
+    ? []
+    : normalizeResults(rawResults);
 
   if (!results) {
     throw new Error("Unexpected Pionex bot-order results shape: " + JSON.stringify(shapeOf(rawResults)));
@@ -118,7 +122,12 @@ export async function fetchBotOrders(status, requestFn) {
   for (let page = 1; page <= MAX_ORDER_PAGES; page++) {
     const query = buildBotOrderQuery(status, pageToken);
     const response = await requestFn("GET", ORDER_LIST_PATH, query, "", true);
-    const parsed = parseBotOrderPage(response);
+    let parsed;
+    try {
+      parsed = parseBotOrderPage(response);
+    } catch (error) {
+      throw new Error("Pionex bot-order lookup failed for status=" + status + " page=" + page + ": " + (error?.message || error));
+    }
 
     for (const order of parsed.results) {
       if (!order || typeof order !== "object" || Array.isArray(order)) {
