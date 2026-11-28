@@ -44,7 +44,7 @@ jobs:
         shell: bash
         run: |
           set +e
-          node hv-gate.mjs 2>&1 | tee hv-gate-readonly.txt
+          node hv-gate.mjs --verify-finished 2>&1 | tee hv-gate-readonly.txt
           EXIT=${PIPESTATUS[0]}
           if [ "$EXIT" -eq 0 ]; then
             exit 0

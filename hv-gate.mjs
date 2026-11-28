@@ -183,17 +183,22 @@ async function resolveCanonicalPerpSymbol(lastBot, base, quote) {
 async function main() {
   if (!(HV_THRESHOLD > 0)) throw new Error(`Invalid HV_THRESHOLD=${HV_THRESHOLD}`);
 
-  const runningResult = await fetchBotOrders(BOT_ORDER_STATUS.RUNNING, request);
-  const running = runningResult.orders;
-  console.log("BOT_ORDERS status=running pages=" + runningResult.pages + " futures_grid=" + running.length + " hasMore=" + runningResult.hasMore);
-  if (runningResult.hasMore && running.length === 0) {
-    console.log("HV_GATE=BLOCK reason=running_orders_incomplete");
-    return 10;
-  }
-  if (running.length) {
-    console.log("HV_GATE=PASS reason=running_bot_exists");
-    console.log("The restarter will independently skip because a futures-grid bot is already running.");
-    return 0;
+  const verifyFinishedOnly = process.argv.includes("--verify-finished");
+  if (!verifyFinishedOnly) {
+    const runningResult = await fetchBotOrders(BOT_ORDER_STATUS.RUNNING, request);
+    const running = runningResult.orders;
+    console.log("BOT_ORDERS status=running pages=" + runningResult.pages + " futures_grid=" + running.length + " hasMore=" + runningResult.hasMore);
+    if (runningResult.hasMore && running.length === 0) {
+      console.log("HV_GATE=BLOCK reason=running_orders_incomplete");
+      return 10;
+    }
+    if (running.length) {
+      console.log("HV_GATE=PASS reason=running_bot_exists");
+      console.log("The restarter will independently skip because a futures-grid bot is already running.");
+      return 0;
+    }
+  } else {
+    console.log("HV_GATE_MODE=verify_finished_only (read-only; running-bot check bypassed for diagnosis)");
   }
 
   const finishedResult = await fetchBotOrders(BOT_ORDER_STATUS.FINISHED, request);
