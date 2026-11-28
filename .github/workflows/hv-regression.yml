@@ -26,3 +26,32 @@ jobs:
         run: node pionex-bot-orders.test.mjs
       - name: Restarter profitability self-test
         run: node pionex-restarter.mjs --self-test
+
+  hv_read_only:
+    needs: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+      - name: Read-only HV gate verification against Pionex
+        env:
+          PIONEX_API_KEY: ${{ secrets.PIONEX_API_KEY }}
+          PIONEX_API_SECRET: ${{ secrets.PIONEX_API_SECRET }}
+          HV_THRESHOLD: "21"
+        shell: bash
+        run: |
+          set +e
+          node hv-gate.mjs 2>&1 | tee hv-gate-readonly.txt
+          EXIT=${PIPESTATUS[0]}
+          if [ "$EXIT" -eq 0 ]; then
+            exit 0
+          fi
+          if [ "$EXIT" -eq 10 ] && grep -q "HV_GATE=BLOCK reason=high_volatility" hv-gate-readonly.txt; then
+            echo "HV gate correctly blocked high volatility; read-only verification passed."
+            exit 0
+          fi
+          echo "Read-only HV verification failed before a valid volatility decision."
+          exit 1

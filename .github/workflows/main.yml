@@ -87,8 +87,15 @@ jobs:
             echo "- **Run:** [#${{ github.run_number }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})"
             echo ""
 
-            if [ ! -f run-result.txt ]; then
-              echo "**Result:** No run-result.txt was produced (step may have failed before the script ran)."
+            if [ ! -f run-result.txt ] && [ -f hv-gate-result.txt ]; then
+              echo "**Result:** Restarter was not run because the HV gate blocked or failed closed."
+              echo ""
+              echo "**HV gate diagnostics:**"
+              echo ' ```'
+              cat hv-gate-result.txt
+              echo ' ```'
+            elif [ ! -f run-result.txt ]; then
+              echo "**Result:** No script output was produced; inspect preceding workflow steps."
             else
               if grep -qiE 'BOT CREATED|created.*bot|createResult.*true' run-result.txt; then
                 echo "**Result:** Bot was created (restart succeeded)."
@@ -129,6 +136,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: run-result-${{ github.run_id }}
-          path: run-result.txt
+          path: |
+            run-result.txt
+            hv-gate-result.txt
           retention-days: 14
           if-no-files-found: warn

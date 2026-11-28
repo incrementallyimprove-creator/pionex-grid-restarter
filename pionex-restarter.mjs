@@ -851,10 +851,10 @@ async function run() {
     };
   }
 
-  const finishedResult = await fetchBotOrders(BOT_ORDER_STATUS.CLOSED, pionex);
+  const finishedResult = await fetchBotOrders(BOT_ORDER_STATUS.FINISHED, pionex);
   const finished = finishedResult.orders;
-  console.log("BOT_ORDERS status=canceled pages=" + finishedResult.pages + " futures_grid=" + finished.length);
-  if (!finished.length) return { message: "No closed futures-grid bots found (Pionex status=canceled)" };
+  console.log("BOT_ORDERS status=finished pages=" + finishedResult.pages + " futures_grid=" + finished.length);
+  if (!finished.length) return { message: "No finished futures-grid bots found (Pionex status=finished)" };
 
   const lastBot = finished.sort((a, b) => (b.closeTime || 0) - (a.closeTime || 0))[0];
   const { base, quote } = lastBot;

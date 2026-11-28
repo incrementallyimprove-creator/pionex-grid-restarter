@@ -7,10 +7,10 @@ import {
 } from "./pionex-bot-orders.mjs";
 
 assert.equal(BOT_ORDER_STATUS.RUNNING, "running");
-assert.equal(BOT_ORDER_STATUS.CLOSED, "canceled");
+assert.equal(BOT_ORDER_STATUS.FINISHED, "finished");
 
-const encodedQuery = new URLSearchParams(buildBotOrderQuery("canceled", "cursor/a+b c"));
-assert.equal(encodedQuery.get("status"), "canceled");
+const encodedQuery = new URLSearchParams(buildBotOrderQuery("finished", "cursor/a+b c"));
+assert.equal(encodedQuery.get("status"), "finished");
 assert.equal(encodedQuery.get("buOrderTypes"), "futures_grid");
 assert.equal(encodedQuery.get("pageToken"), "cursor/a+b c");
 
@@ -21,13 +21,32 @@ const wrapped = parseBotOrderPage({
 assert.equal(wrapped.results[0].buOrderId, "wrapped");
 assert.equal(wrapped.nextPageToken, "next");
 
-const flat = parseBotOrderPage({
-  result: true,
-  results: [{ buOrderId: "flat" }],
-  nextPageToken: null,
-});
+const flat = parseBotOrderPage({ result: true, results: [{ buOrderId: "flat" }] });
 assert.equal(flat.results[0].buOrderId, "flat");
-assert.equal(flat.nextPageToken, null);
+
+const encodedArray = parseBotOrderPage({
+  result: true,
+  data: { results: '[{"buOrderId":"encoded"}]' },
+});
+assert.equal(encodedArray.results[0].buOrderId, "encoded");
+
+const numericObject = parseBotOrderPage({
+  result: true,
+  data: { results: { "0": { buOrderId: "numeric-0" }, "1": { buOrderId: "numeric-1" } } },
+});
+assert.deepEqual(numericObject.results.map((x) => x.buOrderId), ["numeric-0", "numeric-1"]);
+
+const wrappedObject = parseBotOrderPage({
+  result: true,
+  data: { results: { orders: [{ buOrderId: "nested" }] } },
+});
+assert.equal(wrappedObject.results[0].buOrderId, "nested");
+
+const mapObject = parseBotOrderPage({
+  result: true,
+  data: { results: { one: { buOrderId: "map-1" }, two: { buOrderId: "map-2" } } },
+});
+assert.deepEqual(mapObject.results.map((x) => x.buOrderId), ["map-1", "map-2"]);
 
 const calls = [];
 const pages = [
@@ -52,7 +71,7 @@ const pages = [
     },
   },
 ];
-const listed = await fetchBotOrders(BOT_ORDER_STATUS.CLOSED, async (method, path, query, body, signed) => {
+const listed = await fetchBotOrders(BOT_ORDER_STATUS.FINISHED, async (method, path, query, body, signed) => {
   calls.push({ method, path, query, body, signed });
   return pages.shift();
 });
@@ -65,12 +84,12 @@ assert.equal(calls[0].body, "");
 assert.equal(calls[0].signed, true);
 const firstQuery = new URLSearchParams(calls[0].query);
 const secondQuery = new URLSearchParams(calls[1].query);
-assert.equal(firstQuery.get("status"), "canceled");
+assert.equal(firstQuery.get("status"), "finished");
 assert.equal(firstQuery.get("buOrderTypes"), "futures_grid");
 assert.equal(firstQuery.get("pageToken"), null);
 assert.equal(secondQuery.get("pageToken"), "cursor/2+abc");
 
-const empty = await fetchBotOrders(BOT_ORDER_STATUS.CLOSED, async () => ({
+const empty = await fetchBotOrders(BOT_ORDER_STATUS.FINISHED, async () => ({
   result: true,
   data: { results: [], nextPageToken: null },
 }));
@@ -81,17 +100,17 @@ assert.throws(
   /AUTH_ERROR.*permission denied/,
 );
 assert.throws(
-  () => parseBotOrderPage({ result: true, data: { items: [] } }),
-  /results array missing/,
+  () => parseBotOrderPage({ result: true, data: { results: { unexpected: "shape" } } }),
+  /Unexpected Pionex bot-order results shape/,
 );
 assert.throws(
-  () => buildBotOrderQuery("finished"),
+  () => buildBotOrderQuery("canceled"),
   /Unsupported Pionex bot-order status/,
 );
 
 let repeatCall = 0;
 await assert.rejects(
-  () => fetchBotOrders(BOT_ORDER_STATUS.CLOSED, async () => {
+  () => fetchBotOrders(BOT_ORDER_STATUS.FINISHED, async () => {
     repeatCall++;
     return { result: true, data: { results: [], nextPageToken: "same-token" } };
   }),

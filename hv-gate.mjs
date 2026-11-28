@@ -192,11 +192,11 @@ async function main() {
     return 0;
   }
 
-  const finishedResult = await fetchBotOrders(BOT_ORDER_STATUS.CLOSED, request);
+  const finishedResult = await fetchBotOrders(BOT_ORDER_STATUS.FINISHED, request);
   const finished = finishedResult.orders;
-  console.log("BOT_ORDERS status=canceled pages=" + finishedResult.pages + " futures_grid=" + finished.length);
+  console.log("BOT_ORDERS status=finished pages=" + finishedResult.pages + " futures_grid=" + finished.length);
   if (!finished.length) {
-    console.log("HV_GATE=BLOCK reason=no_finished_bots status=canceled");
+    console.log("HV_GATE=BLOCK reason=no_finished_bots status=finished");
     return 10;
   }
 
@@ -262,8 +262,12 @@ async function main() {
   console.log(`last_close=${latestClose}`);
   console.log(`last_timestamp=${latestTime}`);
   console.log(`gate=${hv < HV_THRESHOLD ? "PASS" : "BLOCK"}`);
-
-  return hv < HV_THRESHOLD ? 0 : 10;
+  if (hv < HV_THRESHOLD) {
+    console.log("HV_GATE=PASS reason=hv_below_threshold");
+    return 0;
+  }
+  console.log(`HV_GATE=BLOCK reason=high_volatility hv=${hv.toFixed(6)} threshold=${HV_THRESHOLD}`);
+  return 10;
 }
 
 main()
