@@ -127,12 +127,10 @@ await assert.rejects(
   () => fetchBotOrders(BOT_ORDER_STATUS.FINISHED, async () => {
     repeatCall++;
     return { result: true, data: { results: [], nextPageToken: "same-token" } };
-  }),
+  }, { maxPages: 2 }),
   /pagination repeated a pageToken/,
 );
 assert.equal(repeatCall, 2);
-
-console.log("pionex bot-order regression tests ok");
 
 let firstPageCalls = 0;
 const firstPageOnly = await fetchBotOrders(BOT_ORDER_STATUS.FINISHED, async () => {
@@ -176,3 +174,5 @@ const unordered = await fetchBotOrders(BOT_ORDER_STATUS.FINISHED, async () => {
 assert.equal(unorderedCalls, 1);
 assert.equal(unordered.hasMore, true);
 assert.equal(unordered.newestFirst, false);
+
+console.log("pionex bot-order regression tests ok");
