@@ -54,8 +54,8 @@ const pages = [
     result: true,
     data: {
       results: [
-        { buOrderId: "fg-1", buOrderType: "futures_grid" },
-        { buOrderId: "spot-ignored", buOrderType: "spot_grid" },
+        { buOrderId: "fg-1", buOrderType: "futures_grid", closeTime: 300, createTime: 250 },
+        { buOrderId: "spot-ignored", buOrderType: "spot_grid", closeTime: 290, createTime: 240 },
       ],
       nextPageToken: "cursor/2+abc",
     },
@@ -64,8 +64,8 @@ const pages = [
     result: true,
     data: {
       results: [
-        { buOrderId: "fg-2", buOrderType: "FUTURES_GRID" },
-        { buOrderId: "fg-3" },
+        { buOrderId: "fg-2", buOrderType: "FUTURES_GRID", closeTime: 200, createTime: 190 },
+        { buOrderId: "fg-3", closeTime: 100, createTime: 90 },
       ],
       nextPageToken: null,
     },
@@ -74,9 +74,11 @@ const pages = [
 const listed = await fetchBotOrders(BOT_ORDER_STATUS.FINISHED, async (method, path, query, body, signed) => {
   calls.push({ method, path, query, body, signed });
   return pages.shift();
-});
+}, { maxPages: 2 });
 assert.equal(listed.pages, 2);
 assert.deepEqual(listed.orders.map((x) => x.buOrderId), ["fg-1", "fg-2", "fg-3"]);
+assert.equal(listed.hasMore, false);
+assert.equal(listed.newestFirst, true);
 assert.equal(calls.length, 2);
 assert.equal(calls[0].method, "GET");
 assert.equal(calls[0].path, "/api/v1/bot/orders");
@@ -93,7 +95,7 @@ const empty = await fetchBotOrders(BOT_ORDER_STATUS.FINISHED, async () => ({
   result: true,
   data: { results: [], nextPageToken: null },
 }));
-assert.deepEqual(empty, { orders: [], pages: 1 });
+assert.deepEqual(empty, { orders: [], pages: 1, hasMore: false, newestFirst: null });
 
 const nullEmptyPage = parseBotOrderPage({
   result: true,
@@ -105,7 +107,7 @@ const nullEmptyList = await fetchBotOrders(BOT_ORDER_STATUS.RUNNING, async () =>
   result: true,
   data: { results: null, nextPageToken: null, previousPageToken: null },
 }));
-assert.deepEqual(nullEmptyList, { orders: [], pages: 1 });
+assert.deepEqual(nullEmptyList, { orders: [], pages: 1, hasMore: false, newestFirst: null });
 
 assert.throws(
   () => parseBotOrderPage({ result: false, code: "AUTH_ERROR", message: "permission denied" }),
@@ -131,3 +133,46 @@ await assert.rejects(
 assert.equal(repeatCall, 2);
 
 console.log("pionex bot-order regression tests ok");
+
+let firstPageCalls = 0;
+const firstPageOnly = await fetchBotOrders(BOT_ORDER_STATUS.FINISHED, async () => {
+  firstPageCalls++;
+  return {
+    result: true,
+    data: {
+      results: [
+        { buOrderId: "newest", buOrderType: "futures_grid", closeTime: 200, createTime: 190 },
+        { buOrderId: "older", buOrderType: "futures_grid", closeTime: 100, createTime: 90 },
+      ],
+      nextPageToken: "more-pages",
+    },
+  };
+});
+assert.equal(firstPageCalls, 1);
+assert.deepEqual(firstPageOnly, {
+  orders: [
+    { buOrderId: "newest", buOrderType: "futures_grid", closeTime: 200, createTime: 190 },
+    { buOrderId: "older", buOrderType: "futures_grid", closeTime: 100, createTime: 90 },
+  ],
+  pages: 1,
+  hasMore: true,
+  newestFirst: true,
+});
+
+let unorderedCalls = 0;
+const unordered = await fetchBotOrders(BOT_ORDER_STATUS.FINISHED, async () => {
+  unorderedCalls++;
+  return {
+    result: true,
+    data: {
+      results: [
+        { buOrderId: "older", closeTime: 100, createTime: 90 },
+        { buOrderId: "newer", closeTime: 200, createTime: 190 },
+      ],
+      nextPageToken: "more-pages",
+    },
+  };
+});
+assert.equal(unorderedCalls, 1);
+assert.equal(unordered.hasMore, true);
+assert.equal(unordered.newestFirst, false);

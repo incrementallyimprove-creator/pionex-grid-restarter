@@ -185,7 +185,11 @@ async function main() {
 
   const runningResult = await fetchBotOrders(BOT_ORDER_STATUS.RUNNING, request);
   const running = runningResult.orders;
-  console.log("BOT_ORDERS status=running pages=" + runningResult.pages + " futures_grid=" + running.length);
+  console.log("BOT_ORDERS status=running pages=" + runningResult.pages + " futures_grid=" + running.length + " hasMore=" + runningResult.hasMore);
+  if (runningResult.hasMore && running.length === 0) {
+    console.log("HV_GATE=BLOCK reason=running_orders_incomplete");
+    return 10;
+  }
   if (running.length) {
     console.log("HV_GATE=PASS reason=running_bot_exists");
     console.log("The restarter will independently skip because a futures-grid bot is already running.");
@@ -194,7 +198,11 @@ async function main() {
 
   const finishedResult = await fetchBotOrders(BOT_ORDER_STATUS.FINISHED, request);
   const finished = finishedResult.orders;
-  console.log("BOT_ORDERS status=finished pages=" + finishedResult.pages + " futures_grid=" + finished.length);
+  console.log("BOT_ORDERS status=finished pages=" + finishedResult.pages + " futures_grid=" + finished.length + " hasMore=" + finishedResult.hasMore + " newestFirst=" + finishedResult.newestFirst);
+  if (finishedResult.hasMore && finishedResult.newestFirst !== true) {
+    console.log("HV_GATE=BLOCK reason=finished_order_newest_first_unverified");
+    return 10;
+  }
   if (!finished.length) {
     console.log("HV_GATE=BLOCK reason=no_finished_bots status=finished");
     return 10;

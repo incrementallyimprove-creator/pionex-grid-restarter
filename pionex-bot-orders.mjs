@@ -109,17 +109,35 @@ export function parseBotOrderPage(response) {
   return { results, nextPageToken: token || null };
 }
 
-export async function fetchBotOrders(status, requestFn) {
+function ordersNewestFirst(orders) {
+  const times = orders
+    .map((order) => {
+      const closeTime = Number(order?.closeTime);
+      const createTime = Number(order?.createTime);
+      if (Number.isFinite(closeTime) && closeTime > 0) return closeTime;
+      if (Number.isFinite(createTime) && createTime > 0) return createTime;
+      return null;
+    })
+    .filter((time) => time != null);
+  if (times.length < 2) return null;
+  return times.every((time, index) => index === 0 || times[index - 1] >= time);
+}
+
+export async function fetchBotOrders(status, requestFn, options = {}) {
   if (!Object.values(BOT_ORDER_STATUS).includes(status)) {
     throw new Error("Unsupported Pionex bot-order status: " + status);
   }
   if (typeof requestFn !== "function") throw new Error("fetchBotOrders requires a request function");
 
+  // Both production callers need the newest bot, not the entire account history.
+  // Pionex returns the newest orders first; validate the first page timestamps.
+  const requestedPages = Number.isInteger(options.maxPages) ? options.maxPages : 1;
+  const maxPages = Math.max(1, Math.min(MAX_ORDER_PAGES, requestedPages));
   const orders = [];
   const seenTokens = new Set();
   let pageToken = null;
 
-  for (let page = 1; page <= MAX_ORDER_PAGES; page++) {
+  for (let page = 1; page <= maxPages; page++) {
     const query = buildBotOrderQuery(status, pageToken);
     const response = await requestFn("GET", ORDER_LIST_PATH, query, "", true);
     let parsed;
@@ -137,13 +155,18 @@ export async function fetchBotOrders(status, requestFn) {
       if (type == null || String(type).toLowerCase() === FUTURES_GRID) orders.push(order);
     }
 
-    if (!parsed.nextPageToken) return { orders, pages: page };
+    if (!parsed.nextPageToken) {
+      return { orders, pages: page, hasMore: false, newestFirst: ordersNewestFirst(orders) };
+    }
     if (parsed.nextPageToken === pageToken || seenTokens.has(parsed.nextPageToken)) {
       throw new Error("Pionex bot-order pagination repeated a pageToken; refusing an incomplete list");
     }
     seenTokens.add(parsed.nextPageToken);
     pageToken = parsed.nextPageToken;
+    if (page === maxPages) {
+      return { orders, pages: page, hasMore: true, newestFirst: ordersNewestFirst(orders) };
+    }
   }
 
-  throw new Error("Pionex bot-order list exceeded " + MAX_ORDER_PAGES + " pages; refusing an incomplete list");
+  return { orders, pages: maxPages, hasMore: false, newestFirst: ordersNewestFirst(orders) };
 }

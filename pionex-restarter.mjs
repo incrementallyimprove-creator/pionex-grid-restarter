@@ -842,7 +842,10 @@ function exchangeReason(...responses) {
 async function run() {
   const runningResult = await fetchBotOrders(BOT_ORDER_STATUS.RUNNING, pionex);
   const runningAll = runningResult.orders;
-  console.log("BOT_ORDERS status=running pages=" + runningResult.pages + " futures_grid=" + runningAll.length);
+  console.log("BOT_ORDERS status=running pages=" + runningResult.pages + " futures_grid=" + runningAll.length + " hasMore=" + runningResult.hasMore);
+  if (runningResult.hasMore && runningAll.length === 0) {
+    return { message: "Running-bot list is paginated but first page is empty — skip safely" };
+  }
   if (runningAll.length) {
     return {
       message: "Already running — skip (restart-only mode)",
@@ -853,7 +856,10 @@ async function run() {
 
   const finishedResult = await fetchBotOrders(BOT_ORDER_STATUS.FINISHED, pionex);
   const finished = finishedResult.orders;
-  console.log("BOT_ORDERS status=finished pages=" + finishedResult.pages + " futures_grid=" + finished.length);
+  console.log("BOT_ORDERS status=finished pages=" + finishedResult.pages + " futures_grid=" + finished.length + " hasMore=" + finishedResult.hasMore + " newestFirst=" + finishedResult.newestFirst);
+  if (finishedResult.hasMore && finishedResult.newestFirst !== true) {
+    return { message: "Finished-order list is paginated but newest-first order is unverified — skip safely" };
+  }
   if (!finished.length) return { message: "No finished futures-grid bots found (Pionex status=finished)" };
 
   const lastBot = finished.sort((a, b) => (b.closeTime || 0) - (a.closeTime || 0))[0];
