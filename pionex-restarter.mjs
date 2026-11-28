@@ -1,3 +1,5 @@
+import { BOT_ORDER_STATUS, fetchBotOrders } from "./pionex-bot-orders.mjs";
+
 // Pionex futures-grid restarter — GitHub Actions / Node 22
 //
 // Restart-only (no live adjust):
@@ -46,7 +48,7 @@ async function sign(method, path, query = "", body = "") {
     const params = new URLSearchParams(query);
     params.set("timestamp", timestamp);
     const sorted = [...params.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-    queryString = "?" + sorted.map(([k, v]) => `${k}=${v}`).join("&");
+    queryString = "?" + new URLSearchParams(sorted).toString();
   } else {
     queryString = `?timestamp=${timestamp}`;
   }
@@ -717,8 +719,6 @@ async function pionex(method, path, query = "", body = "", signed = true) {
 const signedGet = (path, query = "") => pionex("GET", path, query, "", true);
 const publicGet = (path, query = "") => pionex("GET", path, query, "", false);
 const signedPost = (path, bodyObj) => pionex("POST", path, "", JSON.stringify(bodyObj), true);
-const pick = (r) => r?.data?.results || r?.results || [];
-
 function freeQuoteFromBalances(bal, quote) {
   let free = 0;
   const roots = [
@@ -840,7 +840,9 @@ function exchangeReason(...responses) {
 }
 
 async function run() {
-  const runningAll = pick(await signedGet("/api/v1/bot/orders", "status=running"));
+  const runningResult = await fetchBotOrders(BOT_ORDER_STATUS.RUNNING, pionex);
+  const runningAll = runningResult.orders;
+  console.log("BOT_ORDERS status=running pages=" + runningResult.pages + " futures_grid=" + runningAll.length);
   if (runningAll.length) {
     return {
       message: "Already running — skip (restart-only mode)",
@@ -849,8 +851,10 @@ async function run() {
     };
   }
 
-  const finished = pick(await signedGet("/api/v1/bot/orders", "status=finished"));
-  if (!finished.length) return { message: "No finished bots found" };
+  const finishedResult = await fetchBotOrders(BOT_ORDER_STATUS.CLOSED, pionex);
+  const finished = finishedResult.orders;
+  console.log("BOT_ORDERS status=canceled pages=" + finishedResult.pages + " futures_grid=" + finished.length);
+  if (!finished.length) return { message: "No closed futures-grid bots found (Pionex status=canceled)" };
 
   const lastBot = finished.sort((a, b) => (b.closeTime || 0) - (a.closeTime || 0))[0];
   const { base, quote } = lastBot;

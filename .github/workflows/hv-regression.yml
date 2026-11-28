@@ -1,0 +1,28 @@
+name: HV bot-order regression tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "hv-gate.mjs"
+      - "pionex-restarter.mjs"
+      - "pionex-bot-orders.mjs"
+      - "pionex-bot-orders.test.mjs"
+      - ".github/workflows/hv-regression.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+      - name: Bot-order API regression tests
+        run: node pionex-bot-orders.test.mjs
+      - name: Restarter profitability self-test
+        run: node pionex-restarter.mjs --self-test

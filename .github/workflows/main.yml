@@ -31,7 +31,7 @@ jobs:
 
       # Fail closed: never talk to Pionex if the profit-filter self-test regresses.
       - name: Self-test
-        run: node pionex-restarter.mjs --self-test
+        run: node pionex-restarter.mjs --self-test && node pionex-bot-orders.test.mjs
 
       - name: HV safety gate
         id: hv_gate
@@ -104,8 +104,8 @@ jobs:
                 echo "**Result:** Tried to recreate but checkParams rejected the params (see key lines below)."
               elif grep -qiE 'BOT_INTERNAL_ERROR|CREATE FAILED|create failed' run-result.txt; then
                 echo "**Result:** Create/API error (see key lines below)."
-              elif grep -qiE 'no finished|no template|nothing to restart' run-result.txt; then
-                echo "**Result:** Nothing to restart (no suitable finished bot)."
+              elif grep -qiE 'no closed|no finished|no template|nothing to restart' run-result.txt; then
+                echo "**Result:** Nothing to restart (Pionex returned no closed futures-grid bots)."
               elif [ "$(wc -c < run-result.txt)" -lt 80 ]; then
                 echo "**Result:** Script exited almost immediately with little output."
               else

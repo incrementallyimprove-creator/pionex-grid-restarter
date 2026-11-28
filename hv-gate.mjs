@@ -1,3 +1,5 @@
+import { BOT_ORDER_STATUS, fetchBotOrders } from "./pionex-bot-orders.mjs";
+
 // TradingView-matched HV safety gate for the futures-grid restarter.
 //
 // Gate formula (validated against TradingView for the user's setup):
@@ -43,7 +45,7 @@ async function sign(method, path, query = "", body = "") {
   const params = new URLSearchParams(query);
   params.set("timestamp", timestamp);
   const sorted = [...params.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-  const queryString = "?" + sorted.map(([k, v]) => `${k}=${v}`).join("&");
+  const queryString = "?" + new URLSearchParams(sorted).toString();
   return {
     signature: await hmacSha256Hex(API_SECRET, method + path + queryString + body),
     queryString,
@@ -83,10 +85,6 @@ async function request(method, path, query = "", body = "", signed = true) {
     throw err;
   }
   return data;
-}
-
-function pick(r) {
-  return r?.data?.results || r?.results || [];
 }
 
 function populationStdev(values) {
@@ -185,16 +183,20 @@ async function resolveCanonicalPerpSymbol(lastBot, base, quote) {
 async function main() {
   if (!(HV_THRESHOLD > 0)) throw new Error(`Invalid HV_THRESHOLD=${HV_THRESHOLD}`);
 
-  const running = pick(await request("GET", "/api/v1/bot/orders", "status=running", "", true));
+  const runningResult = await fetchBotOrders(BOT_ORDER_STATUS.RUNNING, request);
+  const running = runningResult.orders;
+  console.log("BOT_ORDERS status=running pages=" + runningResult.pages + " futures_grid=" + running.length);
   if (running.length) {
     console.log("HV_GATE=PASS reason=running_bot_exists");
-    console.log("The restarter will independently skip because a bot is already running.");
+    console.log("The restarter will independently skip because a futures-grid bot is already running.");
     return 0;
   }
 
-  const finished = pick(await request("GET", "/api/v1/bot/orders", "status=finished", "", true));
+  const finishedResult = await fetchBotOrders(BOT_ORDER_STATUS.CLOSED, request);
+  const finished = finishedResult.orders;
+  console.log("BOT_ORDERS status=canceled pages=" + finishedResult.pages + " futures_grid=" + finished.length);
   if (!finished.length) {
-    console.log("HV_GATE=BLOCK reason=no_finished_bots");
+    console.log("HV_GATE=BLOCK reason=no_finished_bots status=canceled");
     return 10;
   }
 
