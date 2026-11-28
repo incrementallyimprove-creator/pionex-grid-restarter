@@ -11,7 +11,7 @@ assert.equal(BOT_ORDER_STATUS.FINISHED, "finished");
 
 const encodedQuery = new URLSearchParams(buildBotOrderQuery("finished", "cursor/a+b c"));
 assert.equal(encodedQuery.get("status"), "finished");
-assert.equal(encodedQuery.get("buOrderTypes"), "futures_grid");
+assert.equal(encodedQuery.has("buOrderTypes"), false);
 assert.equal(encodedQuery.get("pageToken"), "cursor/a+b c");
 
 const wrapped = parseBotOrderPage({
@@ -85,7 +85,7 @@ assert.equal(calls[0].signed, true);
 const firstQuery = new URLSearchParams(calls[0].query);
 const secondQuery = new URLSearchParams(calls[1].query);
 assert.equal(firstQuery.get("status"), "finished");
-assert.equal(firstQuery.get("buOrderTypes"), "futures_grid");
+assert.equal(firstQuery.has("buOrderTypes"), false);
 assert.equal(firstQuery.get("pageToken"), null);
 assert.equal(secondQuery.get("pageToken"), "cursor/2+abc");
 

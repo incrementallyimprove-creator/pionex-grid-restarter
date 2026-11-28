@@ -18,8 +18,8 @@ export function buildBotOrderQuery(status, pageToken = null) {
   }
   const params = new URLSearchParams();
   params.set("status", status);
-  // Pionex's own client serializes this array as a comma-separated query value.
-  params.set("buOrderTypes", FUTURES_GRID);
+  // Do not send buOrderTypes server-side: Pionex returned results:null for that
+  // filtered request. Retrieve the status list, then enforce futures_grid locally.
   if (pageToken != null && pageToken !== "") params.set("pageToken", pageToken);
   return params.toString();
 }
