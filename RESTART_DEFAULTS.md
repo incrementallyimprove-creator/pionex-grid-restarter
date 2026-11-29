@@ -27,6 +27,6 @@ The repository also includes a read-only audit workflow that reports the persist
 
 ## Existing running bots
 
-This restarter is restart-only: it does not modify an already-running bot. The read-only audit found the current running bot has `lossStopType="price"` and `lossStop=null`; its stop-loss is therefore not verified as configured. This code fix only protects future creations. The existing bot needs a separate, deliberate correction in Pionex or through a supported stop-update operation; the restarter will not pretend the current bot has been repaired.
+This restarter is restart-only: it does not modify an already-running bot. The read-only audit found the current running bot has `lossStopType="price"` with `lossStop=null`, and `profitStopType="profit_ratio"` with `profitStop=null`. Neither stop value is persisted, so neither trigger can be counted as configured. This code fix only protects future creations. The existing bot needs a separate, deliberate correction in the Pionex UI; the restarter will not pretend the current bot has been repaired or change an already-running bot.
 
 The self-test suite covers missing and partial defaults, preservation of explicit ratio and price settings, stale-type replacement, missing-type rejection, and missing `price_limit` data.

@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "inspect-running-stops.mjs"
+      - "pionex-restarter.mjs"
       - ".github/workflows/stop-config-audit.yml"
   workflow_dispatch:
 

@@ -836,6 +836,28 @@ function selfTest() {
     throw new Error("self-test must preserve a positive absolute-price stop without negating it");
   }
 
+  const intendedFallbackPairs = resolveRestartStops(null, null, "price", "price");
+  const observedUnprotectedBot = verifyPersistedStopConfiguration({
+    status: "running",
+    profitStopType: "profit_ratio",
+    profitStop: null,
+    lossStopType: "price",
+    lossStop: null,
+  }, intendedFallbackPairs);
+  if (observedUnprotectedBot.verified) {
+    throw new Error("self-test must reject the observed live-bot state with missing stop values");
+  }
+  const persistedFallbackPairs = verifyPersistedStopConfiguration({
+    status: "running",
+    profitStopType: "profit_ratio",
+    profitStop: "0.0015",
+    lossStopType: "profit_ratio",
+    lossStop: "-0.51",
+  }, intendedFallbackPairs);
+  if (!persistedFallbackPairs.verified) {
+    throw new Error(`self-test must accept correctly persisted fallback TP/SL pairs: ${JSON.stringify(persistedFallbackPairs)}`);
+  }
+
   const missingTemplateType = resolveRestartStops(
     "0.0042", "-0.37", "", "profit_ratio"
   );
