@@ -101,6 +101,16 @@ function floorDecimalString(value, decimals) {
  * otherwise retain the conservative legacy 2-decimal fallback. A stricter
  * spending-precision limit returned by futuresGrid/checkParams overrides it.
  */
+function ceilDecimalString(value, decimals) {
+  const floored = floorDecimalString(value, decimals);
+  if (!(Number(value) > 0) || Number(floored) >= Number(value)) return floored;
+  const units = BigInt(floored.replace(".", "")) + 1n;
+  const fixed = units.toString().padStart(decimals + 1, "0");
+  return decimals === 0
+    ? fixed
+    : fixed.slice(0, -decimals) + "." + fixed.slice(-decimals);
+}
+
 function roundInvestment(value, quote, maxDecimals) {
   const n = Number(value);
   if (!Number.isFinite(n) || n <= 0) return "0";
@@ -714,6 +724,12 @@ function selfTest() {
   }
   if (roundInvestment("1.2e-7", "BTC", 7) !== "0.0000001") {
     throw new Error("self-test scientific-notation flooring failed");
+  }
+  if (ceilDecimalString("0.0000202", 5) !== "0.00003") {
+    throw new Error("self-test minimum investment ceiling at five decimals failed");
+  }
+  if (ceilDecimalString("0.0000202", 7) !== "0.0000202") {
+    throw new Error("self-test minimum investment ceiling at seven decimals failed");
   }
 
   // Exchange-provided futures-grid investment bounds and gradual leverage reduction.
@@ -1408,6 +1424,47 @@ async function run() {
     }
     if (checkRaw && checkRaw.result === false) {
       const reason = exchangeReason(checkRaw);
+      const minInvestmentRaw =
+        checkRaw.data?.min_investment ?? checkRaw.data?.minInvestment;
+      const minInvestment = toNum(minInvestmentRaw);
+      if (
+        /less than min investment/i.test(String(checkRaw.message || "")) &&
+        minInvestment != null &&
+        minInvestment <= freeNum &&
+        toNum(investment) < minInvestment
+      ) {
+        const minimumAtSpendingPrecision = ceilDecimalString(
+          minInvestmentRaw,
+          investmentPrecision,
+        );
+        const minimumAtSpendingPrecisionNum = toNum(minimumAtSpendingPrecision);
+        if (
+          minimumAtSpendingPrecisionNum != null &&
+          minimumAtSpendingPrecisionNum > freeNum
+        ) {
+          return {
+            message: "No valid quote investment fits the available balance at Pionex spending precision — skip create",
+            pair: `${base}_${quote}`,
+            lastProfit: profit,
+            currentPrice,
+            priceSource,
+            ...market,
+            availableCapital: freeNum,
+            requestedInvestment: investment,
+            investmentPrecision,
+            minInvestment,
+            minimumAtSpendingPrecision,
+            additionalCapitalRequired: minimumAtSpendingPrecisionNum - freeNum,
+            newRange: { top, bottom, mid: newMid, gridType, row: rowCount },
+            templateRow,
+            isCoinMargined,
+            leverage,
+            leverageFallback,
+            checkBody: lastCheckBody,
+            checkResult: checkRaw,
+          };
+        }
+      }
       return {
         message: reason
           ? `checkParams failed — skip create (${reason})`
