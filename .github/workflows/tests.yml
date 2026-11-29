@@ -1,0 +1,33 @@
+name: Pionex restarter — tests only
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pionex-grid-restarter-tests
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+      - name: Syntax checks
+        run: |
+          node --check pionex-restarter.mjs
+          node --check pionex-bot-orders.mjs
+      - name: Restarter self-tests
+        run: node pionex-restarter.mjs --self-test
+      - name: Bot-order regression tests
+        run: node pionex-bot-orders.test.mjs
