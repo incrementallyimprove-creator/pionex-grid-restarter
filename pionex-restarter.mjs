@@ -14,9 +14,10 @@ import { BOT_ORDER_STATUS, fetchBotOrders } from "./pionex-bot-orders.mjs";
 //        geometric → preserve top/bottom ratio (same % per grid)
 //        arithmetic → preserve absolute width, UI-symmetric
 //   5) copy the template's grid geometry / TP / SL / trend unchanged.
-//      Preserve its leverage unless full available capital exceeds Pionex's
-//      max_investment for those exact parameters; then step leverage down by
-//      one integer level and re-run checkParams after every step.
+//      Preserve its leverage unless full available capital exceeds the
+//      Pionex UI-displayed max_investment from a quote_investment=0,
+//      extra_margin=false range probe; then step leverage down one level and
+//      repeat that UI probe before the full-investment validation.
 //      Never trim the investment or change grid parameters to bypass the cap.
 const FALLBACK_TP = "0.0015"; // +0.15% in Pionex ratio format
 const FALLBACK_SL = "-0.51"; // -51% in Pionex ratio format
@@ -27,7 +28,7 @@ const MIN_QUOTE_INVEST = 1; // skip create if free quote below this (USDT/USDC)
 const CREATE_RETRIES = 3;
 const CREATE_RETRY_MS = 800;
 const MIN_FUTURES_GRID_LEVERAGE = 1;
-const MAX_INVESTMENT_EPSILON = 1e-8;
+const MAX_INVESTMENT_EPSILON = 1e-12; // Do not hide one small-quote increment (e.g. 0.00000001 BTC).
 const MAX_QUOTE_INVESTMENT_DECIMALS = 8;
 const ROW_MIN = 2;
 const ROW_MAX = 500;
@@ -244,10 +245,38 @@ function readFuturesGridInvestmentBounds(checkRaw) {
   };
 }
 
-/** Pionex may return max_investment with result:false (FailedWithData). */
-function shouldAttemptLeverageFallback(checkRaw, requestedInvestment) {
-  const { maxInvestment } = readFuturesGridInvestmentBounds(checkRaw);
-  return maxInvestment != null &&
+/**
+ * Read the investment bounds deliberately returned for the Pionex UI range.
+ * The caller must send quote_investment="0" with extra_margin=false. In that
+ * mode, max_investment is the maximum trading capital shown to the user;
+ * estimate_investment is not an allowed-cap field and is never substituted.
+ */
+function readUiDisplayedInvestmentBounds(rangeRaw) {
+  const bounds = readFuturesGridInvestmentBounds(rangeRaw);
+  const message = String(rangeRaw?.message || "");
+  const valid =
+    rangeRaw?.result === false &&
+    /less than min investment/i.test(message) &&
+    bounds.minInvestment != null &&
+    bounds.maxInvestment != null &&
+    bounds.minInvestment > 0 &&
+    bounds.maxInvestment >= bounds.minInvestment;
+  return { ...bounds, valid, message };
+}
+
+/** Build the same exact checkParams configuration used by the UI range query. */
+function buildUiInvestmentRangeProbeData(checkOrderData) {
+  return {
+    ...checkOrderData,
+    quote_investment: "0",
+    extra_margin: false,
+  };
+}
+
+/** Compare the full requested amount only against the verified UI maximum. */
+function shouldAttemptLeverageFallback(rangeRaw, requestedInvestment) {
+  const { valid, maxInvestment } = readUiDisplayedInvestmentBounds(rangeRaw);
+  return valid &&
     exceedsExchangeMaxInvestment(requestedInvestment, maxInvestment);
 }
 
@@ -865,27 +894,91 @@ function selfTest() {
     throw new Error("self-test leverage step-down failed");
   }
 
-  // Pionex can return its maximum inside a FailedWithData/result:false response.
-  const failedWithData = {
+  // The UI investment-range query is made with quote_investment=0 and
+  // extra_margin=false. Only its explicit max_investment defines the UI cap.
+  const uiProbeData = buildUiInvestmentRangeProbeData({
+    top: "100",
+    bottom: "50",
+    row: 75,
+    grid_type: "arithmetic",
+    trend: "long",
+    leverage: 5,
+    quote_investment: "200",
+    extra_margin: true,
+    invest_coin: "BTC",
+    investment_from: "USER",
+    cate_type: "FUTURE_GRID_COIN_MARGINED",
+  });
+  if (
+    uiProbeData.quote_investment !== "0" ||
+    uiProbeData.extra_margin !== false ||
+    uiProbeData.leverage !== 5 ||
+    uiProbeData.top !== "100" ||
+    uiProbeData.bottom !== "50" ||
+    uiProbeData.row !== 75 ||
+    uiProbeData.grid_type !== "arithmetic" ||
+    uiProbeData.trend !== "long" ||
+    uiProbeData.invest_coin !== "BTC" ||
+    uiProbeData.investment_from !== "USER" ||
+    uiProbeData.cate_type !== "FUTURE_GRID_COIN_MARGINED"
+  ) {
+    throw new Error("self-test UI range probe must preserve grid/risk settings and force zero/manual investment");
+  }
+
+  const uiDisplayedRange = {
     result: false,
+    message: "less than min investment",
+    data: {
+      min_investment: "2.50",
+      max_investment: "100.00",
+      estimate_investment: "999999",
+    },
+  };
+  const uiBounds = readUiDisplayedInvestmentBounds(uiDisplayedRange);
+  if (!uiBounds.valid || uiBounds.minInvestment !== 2.5 || uiBounds.maxInvestment !== 100) {
+    throw new Error("self-test UI-displayed investment bounds parsing failed");
+  }
+  if (!shouldAttemptLeverageFallback(uiDisplayedRange, "100.01")) {
+    throw new Error("self-test UI maximum overflow detection failed");
+  }
+  if (shouldAttemptLeverageFallback(uiDisplayedRange, "100.00")) {
+    throw new Error("self-test UI maximum equality boundary should be accepted");
+  }
+  if (!exceedsExchangeMaxInvestment("0.00002982", "0.00002981")) {
+    throw new Error("self-test small BTC UI-cap overflow must not be hidden by an oversized epsilon");
+  }
+  if (exceedsExchangeMaxInvestment("0.00002981", "0.00002981")) {
+    throw new Error("self-test small BTC UI-cap equality should be accepted");
+  }
+  if (shouldAttemptLeverageFallback(uiDisplayedRange, "99.99")) {
+    throw new Error("self-test amount below UI maximum should not reduce leverage");
+  }
+  if (readUiDisplayedInvestmentBounds({
+    result: true,
     data: { min_investment: "2.50", max_investment: "100.00" },
-    message: "investment exceeds maximum",
-  };
-  if (!shouldAttemptLeverageFallback(failedWithData, "100.01")) {
-    throw new Error("self-test failed-with-data-max-investment-fallback failed");
+  }).valid) {
+    throw new Error("self-test UI range must require the expected zero-investment validation response");
   }
-  if (shouldAttemptLeverageFallback(failedWithData, "100.00")) {
-    throw new Error("self-test failed-with-data max-investment equality boundary failed");
-  }
-  if (shouldAttemptLeverageFallback({ result: false, data: { min_investment: "2.50" } }, "100.01")) {
-    throw new Error("self-test missing max-investment must not trigger leverage fallback");
-  }
-  const nestedFailedWithData = {
+  if (readUiDisplayedInvestmentBounds({
     result: false,
-    data: { data: { minInvestment: "2.5", maxInvestment: "100" } },
-  };
-  if (!shouldAttemptLeverageFallback(nestedFailedWithData, "120")) {
-    throw new Error("self-test nested failed-with-data max-investment fallback failed");
+    message: "investment exceeds maximum",
+    data: { min_investment: "2.50", max_investment: "100.00" },
+  }).valid) {
+    throw new Error("self-test UI range must require the UI's less-than-minimum response");
+  }
+  if (readUiDisplayedInvestmentBounds({
+    result: false,
+    message: "less than min investment",
+    data: { min_investment: "2.50", estimate_investment: "100.00" },
+  }).valid) {
+    throw new Error("self-test must never substitute estimate_investment for max_investment");
+  }
+  if (shouldAttemptLeverageFallback({
+    result: false,
+    message: "less than min investment",
+    data: { min_investment: "2.50" },
+  }, "100.01")) {
+    throw new Error("self-test missing UI max_investment must not trigger fallback");
   }
 
   if (!isQuotePrecisionError("top not match quote precision")) {
@@ -1308,7 +1401,7 @@ async function run() {
     return buOrderData;
   };
 
-  const buildCheckBuOrderData = () => {
+  const buildCheckBuOrderData = (quoteInvestment = investment) => {
     const buOrderData = {
       top,
       bottom,
@@ -1316,7 +1409,7 @@ async function run() {
       grid_type: gridType,
       trend,
       leverage,
-      quote_investment: investment,
+      quote_investment: String(quoteInvestment),
       extra_margin: false,
     };
     if (isCoinMargined) {
@@ -1329,102 +1422,173 @@ async function run() {
 
   let checkRaw = null;
   let lastCheckBody = null;
+  let lastUiRangeBody = null;
   let precisionOnlyCreateFallback = null;
-  try {
-    lastCheckBody = { base, quote, buOrderData: buildCheckBuOrderData() };
-    checkRaw = await signedPost("/api/v1/bot/orders/futuresGrid/checkParams", lastCheckBody);
-  } catch (e) {
-    checkRaw = e.response?.data || { message: e.message, result: false };
-  }
-
   let requestedInvestment = toNum(investment);
-  const initialInvestmentBounds = readFuturesGridInvestmentBounds(checkRaw);
   const leverageFallback = {
     applied: false,
     templateLeverage: leverage,
     selectedLeverage: leverage,
     availableCapital: freeNum,
     requestedInvestment: investment,
-    maxInvestment: initialInvestmentBounds.maxInvestment,
+    maxInvestment: null,
+    uiDisplayedMinInvestment: null,
+    uiDisplayedMaxInvestment: null,
+    fullAmountCheckMaxInvestment: null,
+    limitSource: "Pionex UI range: futuresGrid/checkParams quote_investment=0 and extra_margin=false; max_investment only",
+    marginMode: "manual (extra_margin=false)",
+    rangeProbes: [],
     steps: [],
   };
 
-  // A successful checkParams response must expose max_investment. Do not send a
-  // create request when the exchange's applicable capital ceiling is unknown.
-  if (!checkRaw || typeof checkRaw.result !== "boolean") {
-    return {
-      message: "checkParams returned no validation status — skip create",
-      pair: `${base}_${quote}`,
-      lastProfit: profit,
-      investment,
-      leverage,
-      leverageFallback,
-      checkBody: lastCheckBody,
-      checkResult: checkRaw,
-    };
-  }
-
-  if (requestedInvestment == null) {
+  if (requestedInvestment == null || requestedInvestment <= 0) {
     return {
       message: "Invalid requested investment — skip create",
       pair: `${base}_${quote}`,
       investment,
       leverage,
       leverageFallback,
-      checkBody: lastCheckBody,
-      checkResult: checkRaw,
-    };
-  }
-
-  // A successful checkParams response must expose max_investment. FailedWithData
-  // responses may also expose the cap; those bounds must still drive leverage
-  // reduction instead of being discarded by the result:false status.
-  if (checkRaw.result === true && initialInvestmentBounds.maxInvestment == null) {
-    return {
-      message: "checkParams did not return max_investment — skip create",
-      pair: `${base}_${quote}`,
-      availableCapital: freeNum,
-      investment,
-      leverage,
-      leverageFallback,
       lastProfit: profit,
-      checkBody: lastCheckBody,
-      checkResult: checkRaw,
     };
   }
 
-  if (shouldAttemptLeverageFallback(checkRaw, requestedInvestment)) {
-    let bounds = initialInvestmentBounds;
+  // Query the same zero-investment range that Pionex displays in its UI.
+  // The range query deliberately uses quote_investment="0", extra_margin=false
+  // and every other current grid setting unchanged. This exposes the
+  // user-visible min/max trading-capital range without substituting
+  // estimate_investment or an inferred/margin-adjusted amount.
+  while (true) {
+    const uiRangeData = buildUiInvestmentRangeProbeData(buildCheckBuOrderData("0"));
+    lastUiRangeBody = { base, quote, buOrderData: uiRangeData };
+    let uiRangeRaw;
+    try {
+      uiRangeRaw = await signedPost(
+        "/api/v1/bot/orders/futuresGrid/checkParams",
+        lastUiRangeBody,
+      );
+    } catch (e) {
+      uiRangeRaw = e.response?.data || { message: e.message, result: false };
+    }
 
-    // Keep the full investment and every other grid parameter fixed. Reduce
-    // leverage one integer level at a time, rechecking after each step. This
-    // also handles Pionex FailedWithData responses (result:false) when they
-    // include an authoritative max_investment that the request exceeds.
-    while (
-      shouldAttemptLeverageFallback(checkRaw, requestedInvestment) &&
-      leverage > MIN_FUTURES_GRID_LEVERAGE
-    ) {
-      const previousLeverage = leverage;
-      const previousMaxInvestment = bounds.maxInvestment;
-      leverage = stepDownLeverage(leverage);
-      if (leverage === previousLeverage) break;
+    const uiBounds = readUiDisplayedInvestmentBounds(uiRangeRaw);
+    const probeAudit = {
+      leverage,
+      requestedInvestment: investment,
+      availableCapital: freeNum,
+      quoteInvestmentQuery: uiRangeData.quote_investment,
+      extraMargin: uiRangeData.extra_margin,
+      minInvestment: uiBounds.minInvestment,
+      maxInvestment: uiBounds.maxInvestment,
+      validUiRangeResponse: uiBounds.valid,
+      validationResult: uiRangeRaw?.result ?? null,
+      validationMessage: uiRangeRaw?.message || null,
+    };
+    leverageFallback.rangeProbes.push(probeAudit);
+    console.log(JSON.stringify({ uiDisplayedInvestmentRange: probeAudit }));
 
-      try {
-        lastCheckBody = { base, quote, buOrderData: buildCheckBuOrderData() };
-        checkRaw = await signedPost(
-          "/api/v1/bot/orders/futuresGrid/checkParams",
-          lastCheckBody,
-        );
-      } catch (e) {
-        checkRaw = e.response?.data || { message: e.message, result: false };
-      }
+    if (!uiBounds.valid) {
+      return {
+        message: "Pionex UI-displayed investment maximum unavailable — skip create",
+        pair: `${base}_${quote}`,
+        availableCapital: freeNum,
+        investment,
+        leverage,
+        leverageFallback,
+        lastProfit: profit,
+        uiRangeBody: lastUiRangeBody,
+        uiRangeResult: uiRangeRaw,
+      };
+    }
 
-      if (!checkRaw || typeof checkRaw.result !== "boolean") {
+    leverageFallback.uiDisplayedMinInvestment = uiBounds.minInvestment;
+    leverageFallback.uiDisplayedMaxInvestment = uiBounds.maxInvestment;
+    leverageFallback.maxInvestment = uiBounds.maxInvestment;
+
+    // Use the entire balance-floored amount. If it exceeds the UI's displayed
+    // maximum, reduce leverage one integer level and re-query the UI range with
+    // the same exact configuration. Never trim investment or change the grid.
+    if (shouldAttemptLeverageFallback(uiRangeRaw, requestedInvestment)) {
+      if (leverage <= MIN_FUTURES_GRID_LEVERAGE) {
+        leverageFallback.selectedLeverage = leverage;
         return {
-          message: "checkParams returned no validation status after leverage adjustment — skip create",
+          message: "Available capital exceeds Pionex UI maximum investment at 1x leverage — skip create",
           pair: `${base}_${quote}`,
           availableCapital: freeNum,
           investment,
+          maxInvestment: uiBounds.maxInvestment,
+          uiDisplayedMinInvestment: uiBounds.minInvestment,
+          uiDisplayedMaxInvestment: uiBounds.maxInvestment,
+          leverage,
+          leverageFallback,
+          lastProfit: profit,
+          newRange: { top, bottom, mid: newMid, gridType, row: rowCount },
+          templateRow,
+          uiRangeBody: lastUiRangeBody,
+          uiRangeResult: uiRangeRaw,
+        };
+      }
+
+      const previousLeverage = leverage;
+      leverage = stepDownLeverage(leverage);
+      const step = {
+        source: "ui_displayed_max_investment",
+        fromLeverage: previousLeverage,
+        toLeverage: leverage,
+        requestedInvestment: investment,
+        availableCapital: freeNum,
+        uiDisplayedMaxInvestment: uiBounds.maxInvestment,
+        validationMessage: uiBounds.message,
+      };
+      leverageFallback.applied = true;
+      leverageFallback.selectedLeverage = leverage;
+      leverageFallback.steps.push(step);
+      console.log(JSON.stringify({ leverageFallbackStep: step }));
+      continue;
+    }
+
+    // The full-investment validator remains mandatory after the UI range fits.
+    // It may expose a stricter max for the same amount; when it does, step
+    // leverage down and repeat the independent UI-range probe at that lower
+    // leverage before deciding whether creation is allowed.
+    lastCheckBody = { base, quote, buOrderData: buildCheckBuOrderData() };
+    try {
+      checkRaw = await signedPost(
+        "/api/v1/bot/orders/futuresGrid/checkParams",
+        lastCheckBody,
+      );
+    } catch (e) {
+      checkRaw = e.response?.data || { message: e.message, result: false };
+    }
+
+    if (!checkRaw || typeof checkRaw.result !== "boolean") {
+      return {
+        message: "checkParams returned no validation status — skip create",
+        pair: `${base}_${quote}`,
+        lastProfit: profit,
+        investment,
+        leverage,
+        leverageFallback,
+        checkBody: lastCheckBody,
+        checkResult: checkRaw,
+      };
+    }
+
+    const fullCheckBounds = readFuturesGridInvestmentBounds(checkRaw);
+    leverageFallback.fullAmountCheckMaxInvestment = fullCheckBounds.maxInvestment;
+    leverageFallback.selectedLeverage = leverage;
+
+    if (
+      fullCheckBounds.maxInvestment != null &&
+      exceedsExchangeMaxInvestment(requestedInvestment, fullCheckBounds.maxInvestment)
+    ) {
+      if (leverage <= MIN_FUTURES_GRID_LEVERAGE) {
+        return {
+          message: "Full-investment check remains above Pionex max_investment at 1x leverage — skip create",
+          pair: `${base}_${quote}`,
+          availableCapital: freeNum,
+          investment,
+          uiDisplayedMaxInvestment: uiBounds.maxInvestment,
+          fullAmountCheckMaxInvestment: fullCheckBounds.maxInvestment,
           leverage,
           leverageFallback,
           lastProfit: profit,
@@ -1433,56 +1597,29 @@ async function run() {
         };
       }
 
-      const nextBounds = readFuturesGridInvestmentBounds(checkRaw);
+      const previousLeverage = leverage;
+      leverage = stepDownLeverage(leverage);
       const step = {
+        source: "stricter_full_amount_check_max_investment_then_reprobe_ui",
         fromLeverage: previousLeverage,
         toLeverage: leverage,
         requestedInvestment: investment,
-        maxInvestmentBefore: previousMaxInvestment,
-        maxInvestmentAfter: nextBounds.maxInvestment,
+        uiDisplayedMaxInvestment: uiBounds.maxInvestment,
+        fullAmountCheckMaxInvestment: fullCheckBounds.maxInvestment,
         validationResult: checkRaw.result,
         validationMessage: checkRaw.message || null,
       };
       leverageFallback.applied = true;
       leverageFallback.selectedLeverage = leverage;
-      leverageFallback.maxInvestment = nextBounds.maxInvestment;
       leverageFallback.steps.push(step);
       console.log(JSON.stringify({ leverageFallbackStep: step }));
-
-      if (nextBounds.maxInvestment == null) {
-        return {
-          message: "checkParams did not return max_investment after leverage adjustment — skip create",
-          pair: `${base}_${quote}`,
-          availableCapital: freeNum,
-          investment,
-          leverage,
-          leverageFallback,
-          lastProfit: profit,
-          checkBody: lastCheckBody,
-          checkResult: checkRaw,
-        };
-      }
-      bounds = nextBounds;
+      continue;
     }
 
-    leverageFallback.selectedLeverage = leverage;
-    leverageFallback.maxInvestment = bounds.maxInvestment;
-    if (shouldAttemptLeverageFallback(checkRaw, requestedInvestment)) {
-      return {
-        message: "Available capital exceeds Pionex max_investment at 1x leverage — skip create",
-        pair: `${base}_${quote}`,
-        availableCapital: freeNum,
-        investment,
-        maxInvestment: bounds.maxInvestment,
-        leverage,
-        leverageFallback,
-        lastProfit: profit,
-        newRange: { top, bottom, mid: newMid, gridType, row: rowCount },
-        templateRow,
-        checkBody: lastCheckBody,
-        checkResult: checkRaw,
-      };
-    }
+    // The UI range query is the source of the allowed ceiling. The full check
+    // may omit max_investment on a successful response; it still has to accept
+    // the requested investment before the create endpoint is called.
+    break;
   }
 
   if (checkRaw && checkRaw.result === false) {
@@ -1691,7 +1828,11 @@ async function run() {
     leverage,
     leverageFallback,
     precisionOnlyCreateFallback,
-    maxInvestment: readFuturesGridInvestmentBounds(checkRaw).maxInvestment,
+    maxInvestment: leverageFallback.uiDisplayedMaxInvestment,
+    uiDisplayedMinInvestment: leverageFallback.uiDisplayedMinInvestment,
+    uiDisplayedMaxInvestment: leverageFallback.uiDisplayedMaxInvestment,
+    fullAmountCheckMaxInvestment: leverageFallback.fullAmountCheckMaxInvestment,
+    investmentLimitSource: leverageFallback.limitSource,
     tp: profitStop,
     sl: lossStop,
     note: BOT_NOTE,
