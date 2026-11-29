@@ -1,11 +1,32 @@
 # Restart fallback TP / SL defaults
 
-The restarter copies the take-profit and stop-loss settings from the last profitable finished futures-grid template whenever those values are present.
+The restarter copies the take-profit and stop-loss from the last profitable finished futures-grid bot **as a value/type pair**.
 
-Only when a template value is missing or an empty string, the restart fallback uses:
-- Take profit: `0.0015`, representing **+0.15%** in the Pionex ratio format.
-- Stop loss: `-0.51`, representing **-51%** in the Pionex ratio format.
+## Fallback values and units
 
-These are fallback values, not overrides. Existing template TP/SL values continue to be copied unchanged, except that a positive stop-loss value is normalized to its negative form as before. If only one value is missing, only that value receives its default.
+Only when a template's stop value is missing or empty, the restarter uses:
+- Take profit: `0.0015` with `profitStopType="profit_ratio"` = **+0.15%**.
+- Stop loss: `-0.51` with `lossStopType="profit_ratio"` = **−51%**.
 
-The restarter self-test covers both missing-value defaults, a partially missing template, and preservation of explicitly supplied template settings.
+Pionex's `profit_ratio` values are fractional ratios, not percentage-point numbers. Therefore `-0.51` means −51% when and only when its paired type is `profit_ratio`. Do **not** change this to `-51` while retaining `profit_ratio`; that would mean −5,100%.
+
+## Value/type pairing rules
+
+- If a template stop value is present, preserve its value and its explicit supported type (`price`, `price_limit`, `profit_amount`, or `profit_ratio`).
+- If a template stop value is missing, use the fallback value **and force its type to `profit_ratio`**. A stale template type such as `price` must not be copied onto the fallback value.
+- A present template value without a supported explicit type is ambiguous; skip creation rather than guessing its unit.
+- A `price_limit` template stop must also have its corresponding positive limit price; otherwise skip creation.
+- Positive `profit_ratio` / `profit_amount` stop-loss values are normalized to negative values. Absolute `price` stop values remain positive and are never negated.
+- TP and SL are resolved independently; a missing TP does not overwrite a valid SL, and vice versa.
+
+## Persisted-setting verification
+
+After Pionex accepts a create request, the restarter polls the created order's detail endpoint and compares the persisted TP/SL value and type pairs against the exact intended settings. A create acknowledgement alone is not treated as proof that either protection is active. If either pair is absent or mismatched after the verification attempts, the run reports **BOT CREATED BUT TAKE-PROFIT / STOP-LOSS CONFIGURATION NOT VERIFIED** and exits unsuccessfully for immediate review. It does not silently claim the bot is protected and it does not automatically cancel or alter an already-running bot.
+
+The repository also includes a read-only audit workflow that reports the persisted TP/SL fields for currently running futures-grid bots.
+
+## Existing running bots
+
+This restarter is restart-only: it does not modify an already-running bot. The read-only audit found the current running bot has `lossStopType="price"` and `lossStop=null`; its stop-loss is therefore not verified as configured. This code fix only protects future creations. The existing bot needs a separate, deliberate correction in Pionex or through a supported stop-update operation; the restarter will not pretend the current bot has been repaired.
+
+The self-test suite covers missing and partial defaults, preservation of explicit ratio and price settings, stale-type replacement, missing-type rejection, and missing `price_limit` data.

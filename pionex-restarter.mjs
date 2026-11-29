@@ -28,6 +28,7 @@ const MIN_QUOTE_INVEST = 1; // skip create if free quote below this (USDT/USDC)
 const CREATE_RETRIES = 3;
 const CREATE_RETRY_MS = 800;
 const MIN_FUTURES_GRID_LEVERAGE = 1;
+const VALID_STOP_TYPES = new Set(["price", "profit_amount", "profit_ratio", "price_limit"]);
 const MAX_INVESTMENT_EPSILON = 1e-12; // Do not hide one small-quote increment (e.g. 0.00000001 BTC).
 const MAX_QUOTE_INVESTMENT_DECIMALS = 8;
 const ROW_MIN = 2;
@@ -219,18 +220,152 @@ function toNum(v) {
   return Number.isFinite(n) ? n : null;
 }
 
-/** Copy template TP/SL values, using safe restart defaults only when absent. */
-function resolveRestartStops(templateProfitStop, templateLossStop) {
-  const profitStop =
-    templateProfitStop != null && templateProfitStop !== ""
-      ? String(templateProfitStop)
-      : FALLBACK_TP;
-  let lossStop =
-    templateLossStop != null && templateLossStop !== ""
-      ? String(templateLossStop)
-      : FALLBACK_SL;
-  if (parseFloat(lossStop) > 0) lossStop = String(-Math.abs(parseFloat(lossStop)));
-  return { profitStop, lossStop };
+/**
+ * Resolve each trigger as an inseparable value + type pair.
+ *
+ * A missing template value always uses the fallback ratio type too. A stale
+ * template type such as "price" must never be attached to a ratio fallback.
+ * A present template value is copied only when its explicit type is valid;
+ * otherwise creation is blocked instead of guessing its unit.
+ */
+function resolveRestartStops(
+  templateProfitStop,
+  templateLossStop,
+  templateProfitStopType,
+  templateLossStopType,
+  templateProfitStopLimitPrice,
+  templateLossStopLimitPrice,
+) {
+  const hasValue = (value) => value != null && String(value).trim() !== "";
+
+  function resolveOne(label, value, type, fallback, isLoss, limitPrice) {
+    if (!hasValue(value)) {
+      return {
+        value: fallback,
+        type: "profit_ratio",
+        source: "fallback",
+        limitPrice: null,
+        valid: true,
+      };
+    }
+
+    const normalizedType = String(type ?? "").trim().toLowerCase();
+    if (!VALID_STOP_TYPES.has(normalizedType)) {
+      return {
+        value: String(value),
+        type: normalizedType || null,
+        source: "template",
+        limitPrice: limitPrice == null || limitPrice === "" ? null : String(limitPrice),
+        valid: false,
+        error: `${label} has a value but no supported explicit stop type`,
+      };
+    }
+
+    const numericValue = toNum(value);
+    if (numericValue == null || numericValue === 0) {
+      return {
+        value: String(value),
+        type: normalizedType,
+        source: "template",
+        limitPrice: limitPrice == null || limitPrice === "" ? null : String(limitPrice),
+        valid: false,
+        error: `${label} value is not a valid non-zero decimal`,
+      };
+    }
+
+    if (
+      (normalizedType === "price" || normalizedType === "price_limit") &&
+      numericValue <= 0
+    ) {
+      return {
+        value: String(value),
+        type: normalizedType,
+        source: "template",
+        limitPrice: limitPrice == null || limitPrice === "" ? null : String(limitPrice),
+        valid: false,
+        error: `${label} price must be positive`,
+      };
+    }
+
+    if (
+      !isLoss &&
+      (normalizedType === "profit_ratio" || normalizedType === "profit_amount") &&
+      numericValue < 0
+    ) {
+      return {
+        value: String(value),
+        type: normalizedType,
+        source: "template",
+        limitPrice: limitPrice == null || limitPrice === "" ? null : String(limitPrice),
+        valid: false,
+        error: `${label} profit threshold must be positive`,
+      };
+    }
+
+    let normalizedValue = String(value);
+    if (
+      isLoss &&
+      (normalizedType === "profit_ratio" || normalizedType === "profit_amount") &&
+      numericValue > 0
+    ) {
+      normalizedValue = String(-Math.abs(numericValue));
+    }
+
+    let normalizedLimitPrice = null;
+    if (normalizedType === "price_limit") {
+      const limit = toNum(limitPrice);
+      if (limit == null || limit <= 0) {
+        return {
+          value: normalizedValue,
+          type: normalizedType,
+          source: "template",
+          limitPrice: limitPrice == null || limitPrice === "" ? null : String(limitPrice),
+          valid: false,
+          error: `${label} uses price_limit but has no valid limit price`,
+        };
+      }
+      normalizedLimitPrice = String(limitPrice);
+    }
+
+    return {
+      value: normalizedValue,
+      type: normalizedType,
+      source: "template",
+      limitPrice: normalizedLimitPrice,
+      valid: true,
+    };
+  }
+
+  const profit = resolveOne(
+    "take-profit",
+    templateProfitStop,
+    templateProfitStopType,
+    FALLBACK_TP,
+    false,
+    templateProfitStopLimitPrice,
+  );
+  const loss = resolveOne(
+    "stop-loss",
+    templateLossStop,
+    templateLossStopType,
+    FALLBACK_SL,
+    true,
+    templateLossStopLimitPrice,
+  );
+  const errors = [profit.error, loss.error].filter(Boolean);
+
+  return {
+    valid: profit.valid && loss.valid,
+    errors,
+    profitStop: profit.value,
+    profitStopType: profit.type,
+    profitStopSource: profit.source,
+    profitStopLimitPrice: profit.limitPrice,
+    lossStop: loss.value,
+    lossStopType: loss.type,
+    lossStopSource: loss.source,
+    lossStopLimitPrice: loss.limitPrice,
+  };
 }
 
 /** Read the exchange's min/max trading-capital bounds from checkParams. */
@@ -653,20 +788,66 @@ function assertEq(name, got, expected) {
 }
 
 function selfTest() {
-  const missingRestartStops = resolveRestartStops(null, "");
+  const missingRestartStops = resolveRestartStops(null, "", "price", "price");
   if (
+    !missingRestartStops.valid ||
     missingRestartStops.profitStop !== "0.0015" ||
-    missingRestartStops.lossStop !== "-0.51"
+    missingRestartStops.profitStopType !== "profit_ratio" ||
+    missingRestartStops.lossStop !== "-0.51" ||
+    missingRestartStops.lossStopType !== "profit_ratio" ||
+    missingRestartStops.profitStopSource !== "fallback" ||
+    missingRestartStops.lossStopSource !== "fallback"
   ) {
-    throw new Error(`self-test missing restart-stop defaults failed: ${JSON.stringify(missingRestartStops)}`);
+    throw new Error(`self-test missing restart-stop fallback must replace stale price types with ratio types: ${JSON.stringify(missingRestartStops)}`);
   }
-  const copiedRestartStops = resolveRestartStops("0.0042", "-0.37");
-  if (copiedRestartStops.profitStop !== "0.0042" || copiedRestartStops.lossStop !== "-0.37") {
-    throw new Error(`self-test explicit template stop preservation failed: ${JSON.stringify(copiedRestartStops)}`);
+
+  const copiedRestartStops = resolveRestartStops(
+    "0.0042", "-0.37", "profit_ratio", "profit_ratio"
+  );
+  if (
+    !copiedRestartStops.valid ||
+    copiedRestartStops.profitStop !== "0.0042" ||
+    copiedRestartStops.profitStopType !== "profit_ratio" ||
+    copiedRestartStops.lossStop !== "-0.37" ||
+    copiedRestartStops.lossStopType !== "profit_ratio"
+  ) {
+    throw new Error(`self-test explicit template stop value/type preservation failed: ${JSON.stringify(copiedRestartStops)}`);
   }
-  const partialRestartStops = resolveRestartStops("", "0.44");
-  if (partialRestartStops.profitStop !== "0.0015" || partialRestartStops.lossStop !== "-0.44") {
-    throw new Error(`self-test partial restart-stop fallback failed: ${JSON.stringify(partialRestartStops)}`);
+
+  const partialRestartStops = resolveRestartStops("", "0.44", "price", "profit_ratio");
+  if (
+    !partialRestartStops.valid ||
+    partialRestartStops.profitStop !== "0.0015" ||
+    partialRestartStops.profitStopType !== "profit_ratio" ||
+    partialRestartStops.lossStop !== "-0.44" ||
+    partialRestartStops.lossStopType !== "profit_ratio"
+  ) {
+    throw new Error(`self-test partial restart-stop fallback/type correction failed: ${JSON.stringify(partialRestartStops)}`);
+  }
+
+  const copiedPriceStop = resolveRestartStops(
+    "0.0042", "0.00125", "profit_ratio", "price"
+  );
+  if (
+    !copiedPriceStop.valid ||
+    copiedPriceStop.lossStop !== "0.00125" ||
+    copiedPriceStop.lossStopType !== "price"
+  ) {
+    throw new Error("self-test must preserve a positive absolute-price stop without negating it");
+  }
+
+  const missingTemplateType = resolveRestartStops(
+    "0.0042", "-0.37", "", "profit_ratio"
+  );
+  if (missingTemplateType.valid || !missingTemplateType.errors.some((x) => x.includes("take-profit"))) {
+    throw new Error("self-test must fail closed when a template value has no supported type");
+  }
+
+  const missingLimitPrice = resolveRestartStops(
+    "150", "80", "price_limit", "price_limit"
+  );
+  if (missingLimitPrice.valid || missingLimitPrice.errors.length !== 2) {
+    throw new Error("self-test must fail closed when price-limit stop types have no limit prices");
   }
   assertEq(
     "grid-positive-total-negative",
@@ -1192,6 +1373,113 @@ function actorMeta() {
   };
 }
 
+function extractFuturesGridOrderData(response) {
+  const candidates = [
+    response?.data?.buOrderData,
+    response?.data?.data?.buOrderData,
+    response?.buOrderData,
+    response?.data?.data,
+    response?.data,
+  ];
+  return candidates.find((candidate) =>
+    candidate && typeof candidate === "object" &&
+    ("lossStop" in candidate || "lossStopType" in candidate ||
+     "profitStop" in candidate || "profitStopType" in candidate)
+  ) || null;
+}
+
+function stopValueMatches(actualValue, expectedValue) {
+  const actual = toNum(actualValue);
+  const expected = toNum(expectedValue);
+  if (actual == null || expected == null) return false;
+  const tolerance = Math.max(1e-12, Math.abs(expected) * 1e-9);
+  return Math.abs(actual - expected) <= tolerance;
+}
+
+/** Verify both persisted stop value/type pairs; a create acknowledgement is not enough. */
+function verifyPersistedStopConfiguration(actual, expected) {
+  const checks = [
+    {
+      field: "profitStopType",
+      expected: expected.profitStopType,
+      actual: actual?.profitStopType ?? null,
+      passed: String(actual?.profitStopType || "") === String(expected.profitStopType || ""),
+    },
+    {
+      field: "profitStop",
+      expected: expected.profitStop,
+      actual: actual?.profitStop ?? null,
+      passed: stopValueMatches(actual?.profitStop, expected.profitStop),
+    },
+    {
+      field: "lossStopType",
+      expected: expected.lossStopType,
+      actual: actual?.lossStopType ?? null,
+      passed: String(actual?.lossStopType || "") === String(expected.lossStopType || ""),
+    },
+    {
+      field: "lossStop",
+      expected: expected.lossStop,
+      actual: actual?.lossStop ?? null,
+      passed: stopValueMatches(actual?.lossStop, expected.lossStop),
+    },
+  ];
+  if (expected.profitStopType === "price_limit") {
+    checks.push({
+      field: "profitStopLimitPrice",
+      expected: expected.profitStopLimitPrice,
+      actual: actual?.profitStopLimitPrice ?? null,
+      passed: stopValueMatches(actual?.profitStopLimitPrice, expected.profitStopLimitPrice),
+    });
+  }
+  if (expected.lossStopType === "price_limit") {
+    checks.push({
+      field: "lossStopLimitPrice",
+      expected: expected.lossStopLimitPrice,
+      actual: actual?.lossStopLimitPrice ?? null,
+      passed: stopValueMatches(actual?.lossStopLimitPrice, expected.lossStopLimitPrice),
+    });
+  }
+  return {
+    verified: checks.every((check) => check.passed),
+    status: actual?.status ?? null,
+    checks,
+  };
+}
+
+async function verifyCreatedStopConfiguration(buOrderId, expected, maxAttempts = 10) {
+  const attempts = [];
+  let lastActual = null;
+  let lastError = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const response = await signedGet(
+        "/api/v1/bot/orders/futuresGrid/order",
+        `buOrderId=${buOrderId}`,
+      );
+      lastActual = extractFuturesGridOrderData(response);
+      const verification = verifyPersistedStopConfiguration(lastActual, expected);
+      attempts.push({
+        attempt,
+        status: verification.status || response?.data?.status || null,
+        verified: verification.verified,
+      });
+      if (verification.verified) {
+        return { ...verification, attempts, error: null };
+      }
+    } catch (error) {
+      lastError = error?.response?.data || error?.message || String(error);
+      attempts.push({ attempt, verified: false, error: lastError });
+    }
+    if (attempt < maxAttempts) await sleep(600);
+  }
+  return {
+    ...verifyPersistedStopConfiguration(lastActual, expected),
+    attempts,
+    error: lastError,
+  };
+}
+
 async function loadFuturesDetail(buOrderId, fallback) {
   if (!buOrderId) return fallback || {};
   try {
@@ -1199,7 +1487,7 @@ async function loadFuturesDetail(buOrderId, fallback) {
       "/api/v1/bot/orders/futuresGrid/order",
       `buOrderId=${buOrderId}`,
     );
-    return det?.data?.buOrderData || det?.buOrderData || fallback || {};
+    return extractFuturesGridOrderData(det) || fallback || {};
   } catch (_) {
     return fallback || {};
   }
@@ -1366,7 +1654,51 @@ async function run() {
     };
   }
 
-  const { profitStop, lossStop } = resolveRestartStops(d.profitStop, d.lossStop);
+  const resolvedStops = resolveRestartStops(
+    d.profitStop,
+    d.lossStop,
+    d.profitStopType,
+    d.lossStopType,
+    d.profitStopLimitPrice,
+    d.lossStopLimitPrice,
+  );
+  if (!resolvedStops.valid) {
+    return {
+      message: "Template TP/SL settings are ambiguous — skip create",
+      pair: `${base}_${quote}`,
+      lastBotId: lastBot.buOrderId,
+      lastProfit: profit,
+      templateStopConfig: {
+        profitStop: d.profitStop ?? null,
+        profitStopType: d.profitStopType ?? null,
+        lossStop: d.lossStop ?? null,
+        lossStopType: d.lossStopType ?? null,
+      },
+      resolvedStops,
+    };
+  }
+  const {
+    profitStop,
+    profitStopType,
+    profitStopLimitPrice,
+    profitStopSource,
+    lossStop,
+    lossStopType,
+    lossStopLimitPrice,
+    lossStopSource,
+  } = resolvedStops;
+  console.log(JSON.stringify({
+    restartStopConfiguration: {
+      template: {
+        profitStop: d.profitStop ?? null,
+        profitStopType: d.profitStopType ?? null,
+        lossStop: d.lossStop ?? null,
+        lossStopType: d.lossStopType ?? null,
+      },
+      resolved: resolvedStops,
+      ratioConvention: "profit_ratio uses fractional ratios: 0.0015 = +0.15%; -0.51 = -51%",
+    },
+  }));
 
   const isCoinMargined = quote !== "USDT" && quote !== "USDC";
   const rawTrend = String(d.trend || d.Trend || "no_trend").toLowerCase();
@@ -1385,12 +1717,14 @@ async function run() {
       trend,
       leverage,
       quoteInvestment: investment,
-      profitStopType: d.profitStopType || "profit_ratio",
+      profitStopType,
       profitStop,
       profitStopDelay: Number(d.profitStopDelay) || 0,
-      lossStopType: d.lossStopType || "profit_ratio",
+      lossStopType,
       lossStop,
       lossStopDelay: Number(d.lossStopDelay) || 0,
+      ...(profitStopType === "price_limit" ? { profitStopLimitPrice } : {}),
+      ...(lossStopType === "price_limit" ? { lossStopLimitPrice } : {}),
     };
     if (isCoinMargined) {
       buOrderData.extraMargin = "0";
@@ -1795,11 +2129,16 @@ async function run() {
   const createdTop = order?.buOrderData?.top || top;
   const createdBottom = order?.buOrderData?.bottom || bottom;
   const failReason = ok ? null : exchangeReason(raw, checkRaw);
+  const stopConfigVerification = ok
+    ? await verifyCreatedStopConfiguration(order.buOrderId, resolvedStops)
+    : null;
   return {
     message: ok
-      ? precisionOnlyCreateFallback
-        ? "BOT CREATED (precision-only checkParams mismatch; create accepted original quote amount)"
-        : "BOT CREATED (last bot was profitable, range recentered)"
+      ? !stopConfigVerification?.verified
+        ? "BOT CREATED BUT TAKE-PROFIT / STOP-LOSS CONFIGURATION NOT VERIFIED"
+        : precisionOnlyCreateFallback
+          ? "BOT CREATED (precision-only checkParams mismatch; create accepted original quote amount)"
+          : "BOT CREATED (last bot was profitable, range recentered; TP/SL verified)"
       : failReason
         ? `CREATE FAILED: ${failReason}`
         : "CREATE FAILED",
@@ -1834,7 +2173,13 @@ async function run() {
     fullAmountCheckMaxInvestment: leverageFallback.fullAmountCheckMaxInvestment,
     investmentLimitSource: leverageFallback.limitSource,
     tp: profitStop,
+    tpType: profitStopType,
+    tpSource: profitStopSource,
     sl: lossStop,
+    slType: lossStopType,
+    slSource: lossStopSource,
+    resolvedStops,
+    stopConfigVerification,
     note: BOT_NOTE,
     buOrderId: order.buOrderId || null,
     status: order.status || null,
@@ -1850,6 +2195,7 @@ run()
     if (
       out.message === "CREATE FAILED" ||
       String(out.message || "").startsWith("CREATE FAILED") ||
+      String(out.message || "").includes("NOT VERIFIED") ||
       out.message === "Error"
     ) {
       process.exit(1);
