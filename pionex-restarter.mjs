@@ -69,7 +69,7 @@ async function sign(method, path, query = "", body = "") {
  */
 function floorDecimalString(value, decimals) {
   const text = String(value).trim().toLowerCase();
-  const match = text.match(/^([+-]?)(\\d*)(?:\\.(\\d*))?(?:e([+-]?\\d+))?$/i);
+  const match = text.match(/^([+-]?)(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i);
   if (!match || match[1] === "-" || (!match[2] && !match[3])) return "0";
 
   const integerPart = match[2] || "";
