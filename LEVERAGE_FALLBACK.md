@@ -4,7 +4,7 @@ The restarter normally copies the leverage from the last profitable finished fut
 
 ## Quote-investment precision
 
-The futures symbol's `quotePrecision` is quote-asset precision metadata, not a guarantee of the bot endpoint's spending precision. The restarter uses it as the initial decimal ceiling for `quote_investment`, then treats the explicit `max N decimal places` response from `futuresGrid/checkParams` as the stricter authority when one is returned. It re-rounds down and rechecks; it never rounds the requested investment up or above the available quote balance.
+The futures symbol's `quotePrecision` and `quoteStep` metadata govern accepted grid prices; they do not define the bot endpoint's `quote_investment` spending precision. The restarter initially floors the available balance to an eight-decimal candidate, then treats the explicit `max N decimal places` response from `futuresGrid/checkParams` as the authoritative spending limit. It re-rounds down to that limit and rechecks; it never rounds the requested investment up or above the available quote balance.
 
 A `min_investment` value can contain more decimal places than the validator permits for `quote_investment`. When the next amount representable at the permitted spending precision would exceed the available balance, the restarter skips creation and reports the available balance, minimum investment, permitted precision, and next valid increment. It does not bypass `checkParams`, overdraw the balance, or create with an amount Pionex rejected.
 
