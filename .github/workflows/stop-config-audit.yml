@@ -1,0 +1,33 @@
+name: Pionex read-only stop configuration audit
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "inspect-running-stops.mjs"
+      - ".github/workflows/stop-config-audit.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pionex-read-only-stop-audit
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+      - name: Syntax check
+        run: node --check inspect-running-stops.mjs
+      - name: Read-only stop configuration audit
+        env:
+          PIONEX_API_KEY: ${{ secrets.PIONEX_API_KEY }}
+          PIONEX_API_SECRET: ${{ secrets.PIONEX_API_SECRET }}
+        run: node inspect-running-stops.mjs
