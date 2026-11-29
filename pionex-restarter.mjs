@@ -137,17 +137,27 @@ function parseSpendingPrecision(msg) {
  * checkParams' sole rejection is that exact precision message and its own
  * min/max bounds contain the untouched, balance-floored candidate.
  */
-function getPrecisionOnlyCreateFallback(checkRaw, investment, availableCapital, isCoinMargined) {
-  const message = String(checkRaw?.message || "");
-  const spendDp = parseSpendingPrecision(message);
+function getPrecisionOnlyCreateFallback(
+  precisionFailure,
+  minimumCheckRaw,
+  investment,
+  availableCapital,
+  isCoinMargined,
+) {
+  const precisionMessage = String(precisionFailure?.message || "");
+  const spendDp = parseSpendingPrecision(precisionMessage);
   if (
     !isCoinMargined ||
-    checkRaw?.result !== false ||
+    precisionFailure?.result !== false ||
     spendDp == null ||
-    !/quote_investment\s+not match spending precision/i.test(message)
+    !/quote_investment\s+not match spending precision/i.test(precisionMessage) ||
+    minimumCheckRaw?.result !== false ||
+    !/less than min investment/i.test(String(minimumCheckRaw?.message || ""))
   ) return null;
 
-  const bounds = readFuturesGridInvestmentBounds(checkRaw);
+  // Pionex may expose min/max bounds only on the follow-up check performed
+  // after re-rounding to its stated spending precision.
+  const bounds = readFuturesGridInvestmentBounds(minimumCheckRaw);
   const minInvestment = bounds.minInvestment;
   const maxInvestment = bounds.maxInvestment;
   const amount = toNum(investment);
@@ -165,12 +175,13 @@ function getPrecisionOnlyCreateFallback(checkRaw, investment, availableCapital, 
 
   return {
     applied: true,
-    reason: "checkParams spending-precision mismatch; create endpoint will validate the original quote amount",
+    reason: "precision-only checkParams rejection; original quote amount satisfies returned min/max and available balance",
     checkParamsMaxDecimals: spendDp,
     submittedInvestment: String(investment),
     availableCapital: String(availableCapital),
     minInvestment: String(minInvestment),
     maxInvestment: String(maxInvestment),
+    roundedRetryRejectedAs: String(minimumCheckRaw.message),
   };
 }
 
@@ -786,30 +797,37 @@ function selfTest() {
     result: false,
     code: "BOT_INVALID_ARGUMENT",
     message: "quote_investment not match spending precision: max 5 decimal places",
-    data: { min_investment: "0.0000202", max_investment: "0.1", slippage: "0.0002" },
+  };
+  const btcMinimumRetryFailure = {
+    result: false,
+    code: "BOT_INVALID_ARGUMENT",
+    message: "less than min investment",
+    data: { minInvestment: "0.0000202", maxInvestment: "0.1", slippage: "0.0002" },
   };
   const btcUiCandidate = "0.00002982";
+  const btcAvailable = "0.000029829662258251153";
   const btcFallback = getPrecisionOnlyCreateFallback(
     btcPrecisionOnlyFailure,
+    btcMinimumRetryFailure,
     btcUiCandidate,
-    "0.000029829662258251153",
+    btcAvailable,
     true,
   );
   if (!btcFallback || btcFallback.submittedInvestment !== btcUiCandidate) {
-    throw new Error("self-test coin-margined precision-only create fallback failed");
+    throw new Error("self-test staged coin-margined precision-only create fallback failed");
   }
   if (getPrecisionOnlyCreateFallback(
-    btcPrecisionOnlyFailure, "0.00002", "0.000029829662258251153", true
+    btcPrecisionOnlyFailure, btcMinimumRetryFailure, "0.00002", btcAvailable, true
   ) !== null) {
-    throw new Error("self-test must reject balance-floored amount below minimum");
+    throw new Error("self-test must reject original candidate below minimum");
   }
   if (getPrecisionOnlyCreateFallback(
-    btcPrecisionOnlyFailure, "0.00002982", "0.00002981", true
+    btcPrecisionOnlyFailure, btcMinimumRetryFailure, btcUiCandidate, "0.00002981", true
   ) !== null) {
     throw new Error("self-test must never create above available quote balance");
   }
   if (getPrecisionOnlyCreateFallback(
-    btcPrecisionOnlyFailure, "0.00002982", "0.000029829662258251153", false
+    btcPrecisionOnlyFailure, btcMinimumRetryFailure, btcUiCandidate, btcAvailable, false
   ) !== null) {
     throw new Error("self-test precision fallback must be coin-margined only");
   }
@@ -818,9 +836,15 @@ function selfTest() {
     message: "grid profit per volume less than 0",
   };
   if (getPrecisionOnlyCreateFallback(
-    unrelatedFailure, btcUiCandidate, "0.000029829662258251153", true
+    unrelatedFailure, btcMinimumRetryFailure, btcUiCandidate, btcAvailable, true
   ) !== null) {
     throw new Error("self-test must not bypass non-precision validation failures");
+  }
+  const missingBounds = { result: false, message: "less than min investment", data: {} };
+  if (getPrecisionOnlyCreateFallback(
+    btcPrecisionOnlyFailure, missingBounds, btcUiCandidate, btcAvailable, true
+  ) !== null) {
+    throw new Error("self-test must not try create without exchange min/max bounds");
   }
 
   // Exchange-provided futures-grid investment bounds and gradual leverage reduction.
@@ -1482,32 +1506,40 @@ async function run() {
     // Spending precision — re-round and retry once
     const spendDp = parseSpendingPrecision(msg);
     if (spendDp != null) {
+      const precisionRejectedInvestment = investment;
+      const precisionFailure = checkRaw;
+
+      investmentPrecision = Math.min(investmentPrecision, spendDp);
+      investment = roundInvestment(freeNum, quote, investmentPrecision);
+      requestedInvestment = toNum(investment);
+      leverageFallback.requestedInvestment = investment;
+      leverageFallback.investmentPrecision = investmentPrecision;
+
+      try {
+        lastCheckBody = { base, quote, buOrderData: buildCheckBuOrderData() };
+        checkRaw = await signedPost("/api/v1/bot/orders/futuresGrid/checkParams", lastCheckBody);
+      } catch (_) {}
+
       precisionOnlyCreateFallback = getPrecisionOnlyCreateFallback(
+        precisionFailure,
         checkRaw,
-        investment,
+        precisionRejectedInvestment,
         freeNum,
         isCoinMargined,
       );
 
       if (precisionOnlyCreateFallback) {
-        // Preserve the original amount (floored to 8 decimals and within the
-        // live balance). Do not collapse it to a value below min_investment.
-        // The create endpoint becomes the final validator for this narrowly
-        // scoped UI/API precision mismatch.
+        // The validator's permitted decimal count rounded this balance down
+        // below min_investment. The original amount is still inside the live
+        // balance and the exchange-returned min/max, so let create validate it.
+        investment = precisionRejectedInvestment;
+        requestedInvestment = toNum(investment);
+        leverageFallback.requestedInvestment = investment;
+        leverageFallback.precisionFallbackCheckParamsMaxDecimals = spendDp;
         console.log(JSON.stringify({
           precisionOnlyCreateFallback,
           action: "attempt_create_with_original_quote_investment",
         }));
-      } else {
-        investmentPrecision = Math.min(investmentPrecision, spendDp);
-        investment = roundInvestment(freeNum, quote, investmentPrecision);
-        requestedInvestment = toNum(investment);
-        leverageFallback.requestedInvestment = investment;
-        leverageFallback.investmentPrecision = investmentPrecision;
-        try {
-          lastCheckBody = { base, quote, buOrderData: buildCheckBuOrderData() };
-          checkRaw = await signedPost("/api/v1/bot/orders/futuresGrid/checkParams", lastCheckBody);
-        } catch (_) {}
       }
     }
     // Quote price precision (top/bottom) — step down decimals and re-center
