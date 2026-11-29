@@ -128,6 +128,13 @@ function readFuturesGridInvestmentBounds(checkRaw) {
 }
 
 /** Compare the requested amount with the exchange's maximum, allowing float noise only. */
+/** Pionex may return max_investment with result:false (FailedWithData). */
+function shouldAttemptLeverageFallback(checkRaw, requestedInvestment) {
+  const { maxInvestment } = readFuturesGridInvestmentBounds(checkRaw);
+  return maxInvestment != null &&
+    exceedsExchangeMaxInvestment(requestedInvestment, maxInvestment);
+}
+
 function exceedsExchangeMaxInvestment(requested, maximum) {
   const amount = toNum(requested);
   const max = toNum(maximum);
@@ -638,6 +645,29 @@ function selfTest() {
     throw new Error("self-test leverage step-down failed");
   }
 
+  // Pionex can return its maximum inside a FailedWithData/result:false response.
+  const failedWithData = {
+    result: false,
+    data: { min_investment: "2.50", max_investment: "100.00" },
+    message: "investment exceeds maximum",
+  };
+  if (!shouldAttemptLeverageFallback(failedWithData, "100.01")) {
+    throw new Error("self-test failed-with-data-max-investment-fallback failed");
+  }
+  if (shouldAttemptLeverageFallback(failedWithData, "100.00")) {
+    throw new Error("self-test failed-with-data max-investment equality boundary failed");
+  }
+  if (shouldAttemptLeverageFallback({ result: false, data: { min_investment: "2.50" } }, "100.01")) {
+    throw new Error("self-test missing max-investment must not trigger leverage fallback");
+  }
+  const nestedFailedWithData = {
+    result: false,
+    data: { data: { minInvestment: "2.5", maxInvestment: "100" } },
+  };
+  if (!shouldAttemptLeverageFallback(nestedFailedWithData, "120")) {
+    throw new Error("self-test nested failed-with-data max-investment fallback failed");
+  }
+
   if (!isQuotePrecisionError("top not match quote precision")) {
     throw new Error("self-test isQuotePrecisionError top failed");
   }
@@ -1115,11 +1145,10 @@ async function run() {
     };
   }
 
-  if (checkRaw.result === true && requestedInvestment == null) {
+  if (requestedInvestment == null) {
     return {
       message: "Invalid requested investment — skip create",
       pair: `${base}_${quote}`,
-      lastProfit: profit,
       investment,
       leverage,
       leverageFallback,
@@ -1128,26 +1157,32 @@ async function run() {
     };
   }
 
-  if (checkRaw.result === true) {
+  // A successful checkParams response must expose max_investment. FailedWithData
+  // responses may also expose the cap; those bounds must still drive leverage
+  // reduction instead of being discarded by the result:false status.
+  if (checkRaw.result === true && initialInvestmentBounds.maxInvestment == null) {
+    return {
+      message: "checkParams did not return max_investment — skip create",
+      pair: `${base}_${quote}`,
+      availableCapital: freeNum,
+      investment,
+      leverage,
+      leverageFallback,
+      lastProfit: profit,
+      checkBody: lastCheckBody,
+      checkResult: checkRaw,
+    };
+  }
+
+  if (shouldAttemptLeverageFallback(checkRaw, requestedInvestment)) {
     let bounds = initialInvestmentBounds;
-    if (bounds.maxInvestment == null) {
-      return {
-        message: "checkParams did not return max_investment — skip create",
-        pair: `${base}_${quote}`,
-        availableCapital: freeNum,
-        investment,
-        leverage,
-        leverageFallback,
-        lastProfit: profit,
-        checkBody: lastCheckBody,
-        checkResult: checkRaw,
-      };
-    }
 
     // Keep the full investment and every other grid parameter fixed. Reduce
-    // leverage only as much as required, rechecking the exchange after each 1x step.
+    // leverage one integer level at a time, rechecking after each step. This
+    // also handles Pionex FailedWithData responses (result:false) when they
+    // include an authoritative max_investment that the request exceeds.
     while (
-      exceedsExchangeMaxInvestment(requestedInvestment, bounds.maxInvestment) &&
+      shouldAttemptLeverageFallback(checkRaw, requestedInvestment) &&
       leverage > MIN_FUTURES_GRID_LEVERAGE
     ) {
       const previousLeverage = leverage;
@@ -1165,6 +1200,20 @@ async function run() {
         checkRaw = e.response?.data || { message: e.message, result: false };
       }
 
+      if (!checkRaw || typeof checkRaw.result !== "boolean") {
+        return {
+          message: "checkParams returned no validation status after leverage adjustment — skip create",
+          pair: `${base}_${quote}`,
+          availableCapital: freeNum,
+          investment,
+          leverage,
+          leverageFallback,
+          lastProfit: profit,
+          checkBody: lastCheckBody,
+          checkResult: checkRaw,
+        };
+      }
+
       const nextBounds = readFuturesGridInvestmentBounds(checkRaw);
       const step = {
         fromLeverage: previousLeverage,
@@ -1172,8 +1221,8 @@ async function run() {
         requestedInvestment: investment,
         maxInvestmentBefore: previousMaxInvestment,
         maxInvestmentAfter: nextBounds.maxInvestment,
-        validationResult: checkRaw?.result ?? null,
-        validationMessage: checkRaw?.message || null,
+        validationResult: checkRaw.result,
+        validationMessage: checkRaw.message || null,
       };
       leverageFallback.applied = true;
       leverageFallback.selectedLeverage = leverage;
@@ -1181,9 +1230,6 @@ async function run() {
       leverageFallback.steps.push(step);
       console.log(JSON.stringify({ leverageFallbackStep: step }));
 
-      // Any validation failure is handled by the existing fail-closed parameter
-      // checks below; do not keep guessing at leverage after an exchange rejection.
-      if (checkRaw?.result !== true) break;
       if (nextBounds.maxInvestment == null) {
         return {
           message: "checkParams did not return max_investment after leverage adjustment — skip create",
@@ -1202,10 +1248,7 @@ async function run() {
 
     leverageFallback.selectedLeverage = leverage;
     leverageFallback.maxInvestment = bounds.maxInvestment;
-    if (
-      checkRaw.result === true &&
-      exceedsExchangeMaxInvestment(requestedInvestment, bounds.maxInvestment)
-    ) {
+    if (shouldAttemptLeverageFallback(checkRaw, requestedInvestment)) {
       return {
         message: "Available capital exceeds Pionex max_investment at 1x leverage — skip create",
         pair: `${base}_${quote}`,
