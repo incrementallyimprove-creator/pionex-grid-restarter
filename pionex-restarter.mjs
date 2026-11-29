@@ -130,6 +130,50 @@ function parseSpendingPrecision(msg) {
   return m ? parseInt(m[1], 10) : null;
 }
 
+/**
+ * Some coin-margined quote balances/minimums need more decimals than the
+ * checkParams spending-precision message permits. The UI can still submit the
+ * quote-denominated amount. Only authorize a create-endpoint fallback when
+ * checkParams' sole rejection is that exact precision message and its own
+ * min/max bounds contain the untouched, balance-floored candidate.
+ */
+function getPrecisionOnlyCreateFallback(checkRaw, investment, availableCapital, isCoinMargined) {
+  const message = String(checkRaw?.message || "");
+  const spendDp = parseSpendingPrecision(message);
+  if (
+    !isCoinMargined ||
+    checkRaw?.result !== false ||
+    spendDp == null ||
+    !/quote_investment\s+not match spending precision/i.test(message)
+  ) return null;
+
+  const bounds = readFuturesGridInvestmentBounds(checkRaw);
+  const minInvestment = bounds.minInvestment;
+  const maxInvestment = bounds.maxInvestment;
+  const amount = toNum(investment);
+  const available = toNum(availableCapital);
+  if (
+    amount == null ||
+    available == null ||
+    minInvestment == null ||
+    maxInvestment == null ||
+    amount <= 0 ||
+    amount > available ||
+    amount < minInvestment ||
+    amount > maxInvestment
+  ) return null;
+
+  return {
+    applied: true,
+    reason: "checkParams spending-precision mismatch; create endpoint will validate the original quote amount",
+    checkParamsMaxDecimals: spendDp,
+    submittedInvestment: String(investment),
+    availableCapital: String(availableCapital),
+    minInvestment: String(minInvestment),
+    maxInvestment: String(maxInvestment),
+  };
+}
+
 /** True when checkParams rejects top/bottom decimal places for the symbol. */
 function isQuotePrecisionError(msg) {
   return /not match quote precision/i.test(String(msg || ""));
@@ -736,6 +780,49 @@ function selfTest() {
     throw new Error("self-test minimum investment ceiling at seven decimals failed");
   }
 
+  // Regression: UI-sized BTC balance exceeds min_investment, while checkParams
+  // separately complains that quote_investment has more than five decimals.
+  const btcPrecisionOnlyFailure = {
+    result: false,
+    code: "BOT_INVALID_ARGUMENT",
+    message: "quote_investment not match spending precision: max 5 decimal places",
+    data: { min_investment: "0.0000202", max_investment: "0.1", slippage: "0.0002" },
+  };
+  const btcUiCandidate = "0.00002982";
+  const btcFallback = getPrecisionOnlyCreateFallback(
+    btcPrecisionOnlyFailure,
+    btcUiCandidate,
+    "0.000029829662258251153",
+    true,
+  );
+  if (!btcFallback || btcFallback.submittedInvestment !== btcUiCandidate) {
+    throw new Error("self-test coin-margined precision-only create fallback failed");
+  }
+  if (getPrecisionOnlyCreateFallback(
+    btcPrecisionOnlyFailure, "0.00002", "0.000029829662258251153", true
+  ) !== null) {
+    throw new Error("self-test must reject balance-floored amount below minimum");
+  }
+  if (getPrecisionOnlyCreateFallback(
+    btcPrecisionOnlyFailure, "0.00002982", "0.00002981", true
+  ) !== null) {
+    throw new Error("self-test must never create above available quote balance");
+  }
+  if (getPrecisionOnlyCreateFallback(
+    btcPrecisionOnlyFailure, "0.00002982", "0.000029829662258251153", false
+  ) !== null) {
+    throw new Error("self-test precision fallback must be coin-margined only");
+  }
+  const unrelatedFailure = {
+    ...btcPrecisionOnlyFailure,
+    message: "grid profit per volume less than 0",
+  };
+  if (getPrecisionOnlyCreateFallback(
+    unrelatedFailure, btcUiCandidate, "0.000029829662258251153", true
+  ) !== null) {
+    throw new Error("self-test must not bypass non-precision validation failures");
+  }
+
   // Exchange-provided futures-grid investment bounds and gradual leverage reduction.
   const testBounds = readFuturesGridInvestmentBounds({
     result: true,
@@ -1218,6 +1305,7 @@ async function run() {
 
   let checkRaw = null;
   let lastCheckBody = null;
+  let precisionOnlyCreateFallback = null;
   try {
     lastCheckBody = { base, quote, buOrderData: buildCheckBuOrderData() };
     checkRaw = await signedPost("/api/v1/bot/orders/futuresGrid/checkParams", lastCheckBody);
@@ -1394,15 +1482,33 @@ async function run() {
     // Spending precision — re-round and retry once
     const spendDp = parseSpendingPrecision(msg);
     if (spendDp != null) {
-      investmentPrecision = Math.min(investmentPrecision, spendDp);
-      investment = roundInvestment(freeNum, quote, investmentPrecision);
-      requestedInvestment = toNum(investment);
-      leverageFallback.requestedInvestment = investment;
-      leverageFallback.investmentPrecision = investmentPrecision;
-      try {
-        lastCheckBody = { base, quote, buOrderData: buildCheckBuOrderData() };
-        checkRaw = await signedPost("/api/v1/bot/orders/futuresGrid/checkParams", lastCheckBody);
-      } catch (_) {}
+      precisionOnlyCreateFallback = getPrecisionOnlyCreateFallback(
+        checkRaw,
+        investment,
+        freeNum,
+        isCoinMargined,
+      );
+
+      if (precisionOnlyCreateFallback) {
+        // Preserve the original amount (floored to 8 decimals and within the
+        // live balance). Do not collapse it to a value below min_investment.
+        // The create endpoint becomes the final validator for this narrowly
+        // scoped UI/API precision mismatch.
+        console.log(JSON.stringify({
+          precisionOnlyCreateFallback,
+          action: "attempt_create_with_original_quote_investment",
+        }));
+      } else {
+        investmentPrecision = Math.min(investmentPrecision, spendDp);
+        investment = roundInvestment(freeNum, quote, investmentPrecision);
+        requestedInvestment = toNum(investment);
+        leverageFallback.requestedInvestment = investment;
+        leverageFallback.investmentPrecision = investmentPrecision;
+        try {
+          lastCheckBody = { base, quote, buOrderData: buildCheckBuOrderData() };
+          checkRaw = await signedPost("/api/v1/bot/orders/futuresGrid/checkParams", lastCheckBody);
+        } catch (_) {}
+      }
     }
     // Quote price precision (top/bottom) — step down decimals and re-center
     // until the exchange accepts (future-proof for any pair/tick size).
@@ -1423,7 +1529,7 @@ async function run() {
         if (!isQuotePrecisionError(String(checkRaw?.message || ""))) break;
       }
     }
-    if (checkRaw && checkRaw.result === false) {
+    if (checkRaw && checkRaw.result === false && !precisionOnlyCreateFallback) {
       const reason = exchangeReason(checkRaw);
       const minInvestmentRaw =
         checkRaw.data?.min_investment ?? checkRaw.data?.minInvestment;
@@ -1509,7 +1615,9 @@ async function run() {
   const failReason = ok ? null : exchangeReason(raw, checkRaw);
   return {
     message: ok
-      ? "BOT CREATED (last bot was profitable, range recentered)"
+      ? precisionOnlyCreateFallback
+        ? "BOT CREATED (precision-only checkParams mismatch; create accepted original quote amount)"
+        : "BOT CREATED (last bot was profitable, range recentered)"
       : failReason
         ? `CREATE FAILED: ${failReason}`
         : "CREATE FAILED",
@@ -1537,6 +1645,7 @@ async function run() {
     freeBefore: freeNum,
     leverage,
     leverageFallback,
+    precisionOnlyCreateFallback,
     maxInvestment: readFuturesGridInvestmentBounds(checkRaw).maxInvestment,
     tp: profitStop,
     sl: lossStop,
