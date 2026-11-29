@@ -28,6 +28,7 @@ const CREATE_RETRIES = 3;
 const CREATE_RETRY_MS = 800;
 const MIN_FUTURES_GRID_LEVERAGE = 1;
 const MAX_INVESTMENT_EPSILON = 1e-8;
+const MAX_QUOTE_INVESTMENT_DECIMALS = 8;
 const ROW_MIN = 2;
 const ROW_MAX = 500;
 
@@ -96,10 +97,10 @@ function floorDecimalString(value, decimals) {
 }
 
 /**
- * Floor quote investment to the pair's quote-asset precision.
- * The caller supplies Pionex common-symbols quotePrecision when available;
- * otherwise retain the conservative legacy 2-decimal fallback. A stricter
- * spending-precision limit returned by futuresGrid/checkParams overrides it.
+ * Floor quote investment to a candidate spending precision.
+ * This is deliberately separate from market.quotePrecision, which governs
+ * grid-price precision. futuresGrid/checkParams is authoritative for the
+ * quote_investment spending-precision limit.
  */
 function ceilDecimalString(value, decimals) {
   const floored = floorDecimalString(value, decimals);
@@ -706,12 +707,15 @@ function selfTest() {
   // Regression: the live SOL.PERP_BTC run had seven quote decimals and enough
   // BTC for the minimum, but the old two-decimal default reduced the request to 0.
   const btcFreeBalance = "0.000029829662258251153";
-  const btcRequested = roundInvestment(btcFreeBalance, "BTC", 7);
-  if (btcRequested !== "0.0000298") {
-    throw new Error(`self-test BTC quote-precision rounding: got ${btcRequested}`);
+  const btcRequested = roundInvestment(btcFreeBalance, "BTC", 8);
+  if (btcRequested !== "0.00002982") {
+    throw new Error(`self-test BTC high-precision probe: got ${btcRequested}`);
   }
   if (!(Number(btcRequested) >= 0.0000202 && Number(btcRequested) <= Number(btcFreeBalance))) {
     throw new Error("self-test BTC request must meet minimum without exceeding available balance");
+  }
+  if (roundInvestment(btcFreeBalance, "BTC", 5) !== "0.00002") {
+    throw new Error("self-test BTC five-decimal spending precision failed");
   }
   if (roundInvestment("0.00002029", "BTC", 7) !== "0.0000202") {
     throw new Error("self-test BTC flooring must not round investment upward");
@@ -1109,12 +1113,9 @@ async function run() {
   }
 
   const market = await loadMarketSpec(base, quote);
-  // quotePrecision is quote-asset decimal precision from /common/symbols.
-  // Pionex checkParams can impose a stricter quote_investment spending limit.
-  let investmentPrecision =
-    market.quotePrecision != null && market.quotePrecision >= 0
-      ? Math.min(8, Math.floor(market.quotePrecision))
-      : 2;
+  // Probe at high decimal precision, then let checkParams provide the actual
+  // quote_investment spending limit. market.quotePrecision applies to grid prices.
+  let investmentPrecision = MAX_QUOTE_INVESTMENT_DECIMALS;
   let investment = roundInvestment(freeNum, quote, investmentPrecision);
   const gridType = String(d.grid_type || d.gridType || "geometric").toLowerCase();
   const templateRow = Number(d.row);
