@@ -127,7 +127,6 @@ function readFuturesGridInvestmentBounds(checkRaw) {
   };
 }
 
-/** Compare the requested amount with the exchange's maximum, allowing float noise only. */
 /** Pionex may return max_investment with result:false (FailedWithData). */
 function shouldAttemptLeverageFallback(checkRaw, requestedInvestment) {
   const { maxInvestment } = readFuturesGridInvestmentBounds(checkRaw);
@@ -135,6 +134,7 @@ function shouldAttemptLeverageFallback(checkRaw, requestedInvestment) {
     exceedsExchangeMaxInvestment(requestedInvestment, maxInvestment);
 }
 
+/** Compare the requested amount with the exchange's maximum, allowing float noise only. */
 function exceedsExchangeMaxInvestment(requested, maximum) {
   const amount = toNum(requested);
   const max = toNum(maximum);
