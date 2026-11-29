@@ -62,18 +62,55 @@ async function sign(method, path, query = "", body = "") {
   };
 }
 
-/** Round investment to spending precision. Coin-margined (HYPE etc.) max 2 dp. */
+/**
+ * Floor a positive decimal amount to a fixed number of decimal places.
+ * Decimal-string arithmetic avoids binary floating-point under-flooring and
+ * never rounds the requested spend above the available quote balance.
+ */
+function floorDecimalString(value, decimals) {
+  const text = String(value).trim().toLowerCase();
+  const match = text.match(/^([+-]?)(\\d*)(?:\\.(\\d*))?(?:e([+-]?\\d+))?$/i);
+  if (!match || match[1] === "-" || (!match[2] && !match[3])) return "0";
+
+  const integerPart = match[2] || "";
+  const fractionalPart = match[3] || "";
+  const combined = integerPart + fractionalPart;
+  const leadingZeros = (combined.match(/^0*/) || [""])[0].length;
+  const digits = combined.slice(leadingZeros) || "0";
+  const decimalPosition = integerPart.length + Number(match[4] || 0) - leadingZeros;
+  const retainedDigits = decimalPosition + decimals;
+
+  let units;
+  if (retainedDigits <= 0) {
+    units = 0n;
+  } else if (retainedDigits >= digits.length) {
+    units = BigInt(digits) * (10n ** BigInt(retainedDigits - digits.length));
+  } else {
+    units = BigInt(digits.slice(0, retainedDigits));
+  }
+
+  const fixed = units.toString().padStart(decimals + 1, "0");
+  return decimals === 0
+    ? fixed
+    : fixed.slice(0, -decimals) + "." + fixed.slice(-decimals);
+}
+
+/**
+ * Floor quote investment to the pair's quote-asset precision.
+ * The caller supplies Pionex common-symbols quotePrecision when available;
+ * otherwise retain the conservative legacy 2-decimal fallback. A stricter
+ * spending-precision limit returned by futuresGrid/checkParams overrides it.
+ */
 function roundInvestment(value, quote, maxDecimals) {
-  const n = parseFloat(value);
-  if (isNaN(n) || n <= 0) return "0";
-  // Default 2 for all quotes (USDT and coin-margined spending precision).
-  // Pass maxDecimals from checkParams error to tighten further.
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return "0";
   const dp =
-    maxDecimals != null && maxDecimals >= 0
-      ? Math.min(8, Math.floor(maxDecimals))
+    maxDecimals != null &&
+    Number.isFinite(Number(maxDecimals)) &&
+    Number(maxDecimals) >= 0
+      ? Math.min(8, Math.floor(Number(maxDecimals)))
       : 2;
-  const factor = 10 ** dp;
-  return (Math.floor(n * factor) / factor).toFixed(dp);
+  return floorDecimalString(value, dp);
 }
 
 /** Parse "max N decimal places" from checkParams precision errors. */
@@ -656,6 +693,29 @@ function selfTest() {
     throw new Error("self-test parseSpendingPrecision failed");
   }
 
+  // Regression: the live SOL.PERP_BTC run had seven quote decimals and enough
+  // BTC for the minimum, but the old two-decimal default reduced the request to 0.
+  const btcFreeBalance = "0.000029829662258251153";
+  const btcRequested = roundInvestment(btcFreeBalance, "BTC", 7);
+  if (btcRequested !== "0.0000298") {
+    throw new Error(`self-test BTC quote-precision rounding: got ${btcRequested}`);
+  }
+  if (!(Number(btcRequested) >= 0.0000202 && Number(btcRequested) <= Number(btcFreeBalance))) {
+    throw new Error("self-test BTC request must meet minimum without exceeding available balance");
+  }
+  if (roundInvestment("0.00002029", "BTC", 7) !== "0.0000202") {
+    throw new Error("self-test BTC flooring must not round investment upward");
+  }
+  if (roundInvestment("0.0000001", "BTC", 7) !== "0.0000001") {
+    throw new Error("self-test BTC smallest quote increment failed");
+  }
+  if (roundInvestment("0.000029829662258251153", "BTC", 2) !== "0.00") {
+    throw new Error("self-test explicit spending-precision cap failed");
+  }
+  if (roundInvestment("1.2e-7", "BTC", 7) !== "0.0000001") {
+    throw new Error("self-test scientific-notation flooring failed");
+  }
+
   // Exchange-provided futures-grid investment bounds and gradual leverage reduction.
   const testBounds = readFuturesGridInvestmentBounds({
     result: true,
@@ -1023,8 +1083,6 @@ async function run() {
       lastProfit: profit,
     };
   }
-  let investment = roundInvestment(freeNum, quote);
-
   const { price: currentPrice, source: priceSource } = await resolveCurrentPrice(base, quote, d);
   if (!(currentPrice > 0)) {
     return {
@@ -1035,6 +1093,13 @@ async function run() {
   }
 
   const market = await loadMarketSpec(base, quote);
+  // quotePrecision is quote-asset decimal precision from /common/symbols.
+  // Pionex checkParams can impose a stricter quote_investment spending limit.
+  let investmentPrecision =
+    market.quotePrecision != null && market.quotePrecision >= 0
+      ? Math.min(8, Math.floor(market.quotePrecision))
+      : 2;
+  let investment = roundInvestment(freeNum, quote, investmentPrecision);
   const gridType = String(d.grid_type || d.gridType || "geometric").toLowerCase();
   const templateRow = Number(d.row);
   const rowCount = copyRow(d.row);
@@ -1143,7 +1208,7 @@ async function run() {
     checkRaw = e.response?.data || { message: e.message, result: false };
   }
 
-  const requestedInvestment = toNum(investment);
+  let requestedInvestment = toNum(investment);
   const initialInvestmentBounds = readFuturesGridInvestmentBounds(checkRaw);
   const leverageFallback = {
     applied: false,
@@ -1312,7 +1377,11 @@ async function run() {
     // Spending precision — re-round and retry once
     const spendDp = parseSpendingPrecision(msg);
     if (spendDp != null) {
-      investment = roundInvestment(freeNum, quote, spendDp);
+      investmentPrecision = Math.min(investmentPrecision, spendDp);
+      investment = roundInvestment(freeNum, quote, investmentPrecision);
+      requestedInvestment = toNum(investment);
+      leverageFallback.requestedInvestment = investment;
+      leverageFallback.investmentPrecision = investmentPrecision;
       try {
         lastCheckBody = { base, quote, buOrderData: buildCheckBuOrderData() };
         checkRaw = await signedPost("/api/v1/bot/orders/futuresGrid/checkParams", lastCheckBody);
@@ -1351,6 +1420,7 @@ async function run() {
         newRange: { top, bottom, mid: newMid, gridType, row: rowCount },
         templateRow,
         investment,
+        investmentPrecision,
         isCoinMargined,
         leverage,
         leverageFallback,
@@ -1405,6 +1475,7 @@ async function run() {
     },
     midErrorPct: midErr != null ? midErr * 100 : null,
     investment,
+    investmentPrecision,
     freeBefore: freeNum,
     leverage,
     leverageFallback,
