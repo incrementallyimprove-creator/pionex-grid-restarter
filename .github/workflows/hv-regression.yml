@@ -6,6 +6,7 @@ on:
     paths:
       - "hv-gate.mjs"
       - "pionex-restarter.mjs"
+      - "adaptive-row-fallback.mjs"
       - "pionex-bot-orders.mjs"
       - "pionex-bot-orders.test.mjs"
       - ".github/workflows/hv-regression.yml"
@@ -24,8 +25,11 @@ jobs:
           node-version: "22"
       - name: Bot-order API regression tests
         run: node pionex-bot-orders.test.mjs
-      - name: Restarter profitability self-test
-        run: node pionex-restarter.mjs --self-test
+      - name: Apply runtime fallback patch and run restarter self-test
+        run: |
+          node adaptive-row-fallback.mjs --patch
+          node --check pionex-restarter.mjs
+          node pionex-restarter.mjs --self-test
 
   hv_read_only:
     needs: tests
