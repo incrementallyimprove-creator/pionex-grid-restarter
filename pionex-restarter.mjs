@@ -13,9 +13,11 @@ import { BOT_ORDER_STATUS, fetchBotOrders } from "./pionex-bot-orders.mjs";
 //   4) recenter on live price, copying the template's grid type:
 //        geometric → preserve top/bottom ratio (same % per grid)
 //        arithmetic → preserve absolute width, UI-symmetric
-//   5) copy grids / TP / SL / leverage / trend EXACTLY
-//      never cut `row` for "grid profit per volume" — exchange gridProfit
-//      already includes fees; a profitable template is copied as-is
+//   5) copy the template's grid geometry / TP / SL / trend unchanged.
+//      Preserve its leverage unless full available capital exceeds Pionex's
+//      max_investment for those exact parameters; then step leverage down by
+//      one integer level and re-run checkParams after every step.
+//      Never trim the investment or change grid parameters to bypass the cap.
 const FALLBACK_TP = "0.003";
 const FALLBACK_SL = "-0.2";
 const MIN_GAP_MS = 220;
@@ -24,6 +26,8 @@ const MAX_MID_ERR = 0.02; // 2% - altcoin volatility + formatPrice rounding on d
 const MIN_QUOTE_INVEST = 1; // skip create if free quote below this (USDT/USDC)
 const CREATE_RETRIES = 3;
 const CREATE_RETRY_MS = 800;
+const MIN_FUTURES_GRID_LEVERAGE = 1;
+const MAX_INVESTMENT_EPSILON = 1e-8;
 const ROW_MIN = 2;
 const ROW_MAX = 500;
 
@@ -109,6 +113,36 @@ function toNum(v) {
   if (v == null || v === "") return null;
   const n = parseFloat(v);
   return Number.isFinite(n) ? n : null;
+}
+
+/** Read the exchange's min/max trading-capital bounds from checkParams. */
+function readFuturesGridInvestmentBounds(checkRaw) {
+  const data =
+    checkRaw?.data?.data && typeof checkRaw.data.data === "object"
+      ? checkRaw.data.data
+      : checkRaw?.data;
+  return {
+    minInvestment: toNum(data?.min_investment ?? data?.minInvestment),
+    maxInvestment: toNum(data?.max_investment ?? data?.maxInvestment),
+  };
+}
+
+/** Compare the requested amount with the exchange's maximum, allowing float noise only. */
+function exceedsExchangeMaxInvestment(requested, maximum) {
+  const amount = toNum(requested);
+  const max = toNum(maximum);
+  if (amount == null || max == null) return false;
+  const tolerance = Math.max(MAX_INVESTMENT_EPSILON, Math.abs(amount) * 1e-10);
+  return amount > max + tolerance;
+}
+
+/** Find the next lower whole-number leverage without ever going below 1x. */
+function stepDownLeverage(current) {
+  const n = toNum(current);
+  return Math.max(
+    MIN_FUTURES_GRID_LEVERAGE,
+    Math.floor(n == null ? MIN_FUTURES_GRID_LEVERAGE : n) - 1,
+  );
 }
 
 function firstNamed(pairs) {
@@ -585,6 +619,25 @@ function selfTest() {
   if (parseSpendingPrecision("quote_investment not match spending precision: max 2 decimal places") !== 2) {
     throw new Error("self-test parseSpendingPrecision failed");
   }
+
+  // Exchange-provided futures-grid investment bounds and gradual leverage reduction.
+  const testBounds = readFuturesGridInvestmentBounds({
+    result: true,
+    data: { min_investment: "2.50", max_investment: "100.00" },
+  });
+  if (testBounds.minInvestment !== 2.5 || testBounds.maxInvestment !== 100) {
+    throw new Error(`self-test investment bounds: ${JSON.stringify(testBounds)}`);
+  }
+  if (!exceedsExchangeMaxInvestment("100.01", testBounds.maxInvestment)) {
+    throw new Error("self-test max-investment overflow detection failed");
+  }
+  if (exceedsExchangeMaxInvestment("100.00", testBounds.maxInvestment)) {
+    throw new Error("self-test max-investment boundary should be accepted");
+  }
+  if (stepDownLeverage(20) !== 19 || stepDownLeverage(2) !== 1 || stepDownLeverage(1) !== 1) {
+    throw new Error("self-test leverage step-down failed");
+  }
+
   if (!isQuotePrecisionError("top not match quote precision")) {
     throw new Error("self-test isQuotePrecisionError top failed");
   }
@@ -980,7 +1033,7 @@ async function run() {
     rawTrend === "long" || rawTrend === "short" || rawTrend === "no_trend"
       ? rawTrend
       : "no_trend";
-  const leverage = Math.max(1, Math.floor(Number(d.leverage) || 20));
+  let leverage = Math.max(1, Math.floor(Number(d.leverage) || 20));
 
   const buildCreateBuOrderData = () => {
     const buOrderData = {
@@ -1035,6 +1088,141 @@ async function run() {
     checkRaw = e.response?.data || { message: e.message, result: false };
   }
 
+  const requestedInvestment = toNum(investment);
+  const initialInvestmentBounds = readFuturesGridInvestmentBounds(checkRaw);
+  const leverageFallback = {
+    applied: false,
+    templateLeverage: leverage,
+    selectedLeverage: leverage,
+    availableCapital: freeNum,
+    requestedInvestment: investment,
+    maxInvestment: initialInvestmentBounds.maxInvestment,
+    steps: [],
+  };
+
+  // A successful checkParams response must expose max_investment. Do not send a
+  // create request when the exchange's applicable capital ceiling is unknown.
+  if (!checkRaw || typeof checkRaw.result !== "boolean") {
+    return {
+      message: "checkParams returned no validation status — skip create",
+      pair: `${base}_${quote}`,
+      lastProfit: profit,
+      investment,
+      leverage,
+      leverageFallback,
+      checkBody: lastCheckBody,
+      checkResult: checkRaw,
+    };
+  }
+
+  if (checkRaw.result === true && requestedInvestment == null) {
+    return {
+      message: "Invalid requested investment — skip create",
+      pair: `${base}_${quote}`,
+      lastProfit: profit,
+      investment,
+      leverage,
+      leverageFallback,
+      checkBody: lastCheckBody,
+      checkResult: checkRaw,
+    };
+  }
+
+  if (checkRaw.result === true) {
+    let bounds = initialInvestmentBounds;
+    if (bounds.maxInvestment == null) {
+      return {
+        message: "checkParams did not return max_investment — skip create",
+        pair: `${base}_${quote}`,
+        availableCapital: freeNum,
+        investment,
+        leverage,
+        leverageFallback,
+        lastProfit: profit,
+        checkBody: lastCheckBody,
+        checkResult: checkRaw,
+      };
+    }
+
+    // Keep the full investment and every other grid parameter fixed. Reduce
+    // leverage only as much as required, rechecking the exchange after each 1x step.
+    while (
+      exceedsExchangeMaxInvestment(requestedInvestment, bounds.maxInvestment) &&
+      leverage > MIN_FUTURES_GRID_LEVERAGE
+    ) {
+      const previousLeverage = leverage;
+      const previousMaxInvestment = bounds.maxInvestment;
+      leverage = stepDownLeverage(leverage);
+      if (leverage === previousLeverage) break;
+
+      try {
+        lastCheckBody = { base, quote, buOrderData: buildCheckBuOrderData() };
+        checkRaw = await signedPost(
+          "/api/v1/bot/orders/futuresGrid/checkParams",
+          lastCheckBody,
+        );
+      } catch (e) {
+        checkRaw = e.response?.data || { message: e.message, result: false };
+      }
+
+      const nextBounds = readFuturesGridInvestmentBounds(checkRaw);
+      const step = {
+        fromLeverage: previousLeverage,
+        toLeverage: leverage,
+        requestedInvestment: investment,
+        maxInvestmentBefore: previousMaxInvestment,
+        maxInvestmentAfter: nextBounds.maxInvestment,
+        validationResult: checkRaw?.result ?? null,
+        validationMessage: checkRaw?.message || null,
+      };
+      leverageFallback.applied = true;
+      leverageFallback.selectedLeverage = leverage;
+      leverageFallback.maxInvestment = nextBounds.maxInvestment;
+      leverageFallback.steps.push(step);
+      console.log(JSON.stringify({ leverageFallbackStep: step }));
+
+      // Any validation failure is handled by the existing fail-closed parameter
+      // checks below; do not keep guessing at leverage after an exchange rejection.
+      if (checkRaw?.result !== true) break;
+      if (nextBounds.maxInvestment == null) {
+        return {
+          message: "checkParams did not return max_investment after leverage adjustment — skip create",
+          pair: `${base}_${quote}`,
+          availableCapital: freeNum,
+          investment,
+          leverage,
+          leverageFallback,
+          lastProfit: profit,
+          checkBody: lastCheckBody,
+          checkResult: checkRaw,
+        };
+      }
+      bounds = nextBounds;
+    }
+
+    leverageFallback.selectedLeverage = leverage;
+    leverageFallback.maxInvestment = bounds.maxInvestment;
+    if (
+      checkRaw.result === true &&
+      exceedsExchangeMaxInvestment(requestedInvestment, bounds.maxInvestment)
+    ) {
+      return {
+        message: "Available capital exceeds Pionex max_investment at 1x leverage — skip create",
+        pair: `${base}_${quote}`,
+        availableCapital: freeNum,
+        investment,
+        maxInvestment: bounds.maxInvestment,
+        leverage,
+        leverageFallback,
+        lastProfit: profit,
+        newRange: { top, bottom, mid: newMid, gridType, row: rowCount },
+        templateRow,
+        checkBody: lastCheckBody,
+        checkResult: checkRaw,
+      };
+    }
+  }
+
   if (checkRaw && checkRaw.result === false) {
     const msg = String(checkRaw.message || "");
     const minInv = toNum(checkRaw.data?.min_investment ?? checkRaw.data?.minInvestment);
@@ -1048,6 +1236,7 @@ async function run() {
         free: freeNum,
         minInvestment: minInv,
         lastProfit: profit,
+        leverageFallback,
         checkBody: lastCheckBody,
         checkResult: checkRaw,
       };
@@ -1095,6 +1284,8 @@ async function run() {
         templateRow,
         investment,
         isCoinMargined,
+        leverage,
+        leverageFallback,
         checkBody: lastCheckBody,
         checkResult: checkRaw,
       };
@@ -1147,6 +1338,9 @@ async function run() {
     midErrorPct: midErr != null ? midErr * 100 : null,
     investment,
     freeBefore: freeNum,
+    leverage,
+    leverageFallback,
+    maxInvestment: readFuturesGridInvestmentBounds(checkRaw).maxInvestment,
     tp: profitStop,
     sl: lossStop,
     note: BOT_NOTE,
