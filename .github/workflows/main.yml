@@ -123,7 +123,7 @@ jobs:
               echo "**Key lines from script:**"
               echo ""
               echo '```'
-              grep -iE 'BOT CREATED|Already running|not profitable|skip|checkParams|created|failed|profit|pair|message|githubAccount|githubRepo|exitCode|error|range|row|investment|mid off|midErr|adaptiveRowFallback|selectedRow|attemptedRows' run-result.txt | tail -30 || cat run-result.txt
+              grep -iE 'BOT CREATED|Already running|not profitable|skip|checkParams|created|failed|profit|pair|message|githubAccount|githubRepo|exitCode|error|range|row|investment|leverageFallback|selectedLeverage|maxInvestment|templateLeverage|mid off|midErr|adaptiveRowFallback|selectedRow|attemptedRows' run-result.txt | tail -30 || cat run-result.txt
               echo '```'
             fi
 
