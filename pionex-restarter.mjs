@@ -18,8 +18,8 @@ import { BOT_ORDER_STATUS, fetchBotOrders } from "./pionex-bot-orders.mjs";
 //      max_investment for those exact parameters; then step leverage down by
 //      one integer level and re-run checkParams after every step.
 //      Never trim the investment or change grid parameters to bypass the cap.
-const FALLBACK_TP = "0.003";
-const FALLBACK_SL = "-0.2";
+const FALLBACK_TP = "0.0015"; // +0.15% in Pionex ratio format
+const FALLBACK_SL = "-0.51"; // -51% in Pionex ratio format
 const MIN_GAP_MS = 220;
 const BOT_NOTE = "API: pionex-grid-restarter (GitHub Actions)";
 const MAX_MID_ERR = 0.02; // 2% - altcoin volatility + formatPrice rounding on dense geometric grids
@@ -113,6 +113,20 @@ function toNum(v) {
   if (v == null || v === "") return null;
   const n = parseFloat(v);
   return Number.isFinite(n) ? n : null;
+}
+
+/** Copy template TP/SL values, using safe restart defaults only when absent. */
+function resolveRestartStops(templateProfitStop, templateLossStop) {
+  const profitStop =
+    templateProfitStop != null && templateProfitStop !== ""
+      ? String(templateProfitStop)
+      : FALLBACK_TP;
+  let lossStop =
+    templateLossStop != null && templateLossStop !== ""
+      ? String(templateLossStop)
+      : FALLBACK_SL;
+  if (parseFloat(lossStop) > 0) lossStop = String(-Math.abs(parseFloat(lossStop)));
+  return { profitStop, lossStop };
 }
 
 /** Read the exchange's min/max trading-capital bounds from checkParams. */
@@ -507,6 +521,21 @@ function assertEq(name, got, expected) {
 }
 
 function selfTest() {
+  const missingRestartStops = resolveRestartStops(null, "");
+  if (
+    missingRestartStops.profitStop !== "0.0015" ||
+    missingRestartStops.lossStop !== "-0.51"
+  ) {
+    throw new Error(`self-test missing restart-stop defaults failed: ${JSON.stringify(missingRestartStops)}`);
+  }
+  const copiedRestartStops = resolveRestartStops("0.0042", "-0.37");
+  if (copiedRestartStops.profitStop !== "0.0042" || copiedRestartStops.lossStop !== "-0.37") {
+    throw new Error(`self-test explicit template stop preservation failed: ${JSON.stringify(copiedRestartStops)}`);
+  }
+  const partialRestartStops = resolveRestartStops("", "0.44");
+  if (partialRestartStops.profitStop !== "0.0015" || partialRestartStops.lossStop !== "-0.44") {
+    throw new Error(`self-test partial restart-stop fallback failed: ${JSON.stringify(partialRestartStops)}`);
+  }
   assertEq(
     "grid-positive-total-negative",
     extractProfit(
@@ -1051,11 +1080,7 @@ async function run() {
     };
   }
 
-  let profitStop =
-    d.profitStop != null && d.profitStop !== "" ? String(d.profitStop) : FALLBACK_TP;
-  let lossStop =
-    d.lossStop != null && d.lossStop !== "" ? String(d.lossStop) : FALLBACK_SL;
-  if (parseFloat(lossStop) > 0) lossStop = String(-Math.abs(parseFloat(lossStop)));
+  const { profitStop, lossStop } = resolveRestartStops(d.profitStop, d.lossStop);
 
   const isCoinMargined = quote !== "USDT" && quote !== "USDC";
   const rawTrend = String(d.trend || d.Trend || "no_trend").toLowerCase();
