@@ -103,6 +103,8 @@ jobs:
                 echo "**Result:** Skipped — a bot is already running (restart-only mode)."
               elif grep -qiE 'not profitable|Last bot was not profitable|loss_stop|stop.loss' run-result.txt; then
                 echo "**Result:** Skipped — last finished bot was not treated as profitable."
+              elif grep -qiE 'No valid quote investment fits the available balance at Pionex spending precision' run-result.txt; then
+                echo "**Result:** Skipped — no investment amount satisfies Pionex's spending precision and minimum within the available balance."
               elif grep -qiE 'mid off price|Recenter mid off' run-result.txt; then
                 echo "**Result:** Skipped — recentered mid still too far from live price (tolerance guard)."
               elif grep -qiE 'adaptiveRowFallback.*selectedRow|adaptive row fallback' run-result.txt; then
@@ -123,7 +125,7 @@ jobs:
               echo "**Key lines from script:**"
               echo ""
               echo '```'
-              grep -iE 'BOT CREATED|Already running|not profitable|skip|checkParams|created|failed|profit|pair|message|githubAccount|githubRepo|exitCode|error|range|row|investment|leverageFallback|selectedLeverage|maxInvestment|templateLeverage|mid off|midErr|adaptiveRowFallback|selectedRow|attemptedRows' run-result.txt | tail -30 || cat run-result.txt
+              grep -iE 'BOT CREATED|Already running|not profitable|skip|checkParams|created|failed|profit|pair|message|githubAccount|githubRepo|exitCode|error|range|row|investment|investmentPrecision|quotePrecision|minimumAtSpendingPrecision|additionalCapitalRequired|leverageFallback|selectedLeverage|maxInvestment|templateLeverage|mid off|midErr|adaptiveRowFallback|selectedRow|attemptedRows' run-result.txt | tail -30 || cat run-result.txt
               echo '```'
             fi
 
