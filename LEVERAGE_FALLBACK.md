@@ -4,9 +4,11 @@ The restarter normally copies the leverage from the last profitable finished fut
 
 ## Quote-investment precision
 
-The futures symbol's `quotePrecision` and `quoteStep` metadata govern accepted grid prices; they do not define the bot endpoint's `quote_investment` spending precision. The restarter initially floors the available balance to an eight-decimal candidate, then treats the explicit `max N decimal places` response from `futuresGrid/checkParams` as the authoritative spending limit. It re-rounds down to that limit and rechecks; it never rounds the requested investment up or above the available quote balance.
+The futures symbol's `quotePrecision` and `quoteStep` metadata govern accepted grid prices; they do not define the bot endpoint's `quote_investment` spending precision. The restarter initially floors the available balance to an eight-decimal candidate, then reads the explicit `max N decimal places` response from `futuresGrid/checkParams` as a separate validation constraint.
 
-A `min_investment` value can contain more decimal places than the validator permits for `quote_investment`. When the next amount representable at the permitted spending precision would exceed the available balance, the restarter skips creation and reports the available balance, minimum investment, permitted precision, and next valid increment. It does not bypass `checkParams`, overdraw the balance, or create with an amount Pionex rejected.
+For ordinary quote-funded paths, it re-rounds down to the accepted spending precision and rechecks. For coin-margined quotes only, there is a narrow exception: when the *only* `checkParams` rejection is `quote_investment not match spending precision`, and the original balance-floored candidate is within the exchange-returned `min_investment` / `max_investment` and does not exceed the actual available balance, it submits that original amount to the create endpoint. This tests the same amount the UI permits without inflating the balance. The create response is recorded as the final authority; if create rejects it, the restarter reports that exact error and does not claim success.
+
+All other validation failures remain fail-closed. The fallback cannot bypass a minimum/maximum bound, overspend the balance, or bypass a separate grid-price, leverage, range, or strategy validation error.
 
 Before creating a replacement, it submits the recentered grid parameters and requested investment to Pionex `futuresGrid/checkParams`. The current check payload uses `extra_margin=false`, so Pionex's `max_investment` is the maximum **trading capital** for that exact parameter set, rather than an auto-split amount that includes an extra-margin reserve.
 
