@@ -1508,6 +1508,19 @@ async function run() {
     if (spendDp != null) {
       const precisionRejectedInvestment = investment;
       const precisionFailure = checkRaw;
+      const initialBounds = readFuturesGridInvestmentBounds(precisionFailure);
+      console.log(JSON.stringify({
+        quoteInvestmentPrecisionProbe: {
+          pair: `${base}_${quote}`,
+          isCoinMargined,
+          originalInvestment: precisionRejectedInvestment,
+          availableCapital: freeNum,
+          validatorMessage: msg,
+          validatorMaxDecimals: spendDp,
+          returnedMinInvestment: initialBounds.minInvestment,
+          returnedMaxInvestment: initialBounds.maxInvestment,
+        },
+      }));
 
       investmentPrecision = Math.min(investmentPrecision, spendDp);
       investment = roundInvestment(freeNum, quote, investmentPrecision);
