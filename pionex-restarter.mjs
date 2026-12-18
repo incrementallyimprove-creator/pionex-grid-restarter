@@ -5,12 +5,13 @@ import { BOT_ORDER_STATUS, fetchBotOrders } from "./pionex-bot-orders.mjs";
 // Restart-only (no live adjust):
 //   1) any running bot → skip
 //   2) restart only when net profitability is evidenced by:
-//        - no stop-loss / liquidation close, AND
 //        - positive explicit totalProfit, OR
-//        - positive composed grid+trend / grid+float PnL, OR
-//        - a take-profit close
-//      Positive gridProfit or totalRealizedProfit alone is insufficient:
-//      Pionex distinguishes completed grid profit from overall bot PnL.
+//        - positive grid + current-trend PnL, OR
+//        - positive grid + (total-trend PnL + signed funding fee), OR
+//        - positive grid + float PnL, OR
+//        - a take-profit close (fallback only when net PnL is unavailable)
+//      Stop-loss / liquidation are hard vetoes. Grid Profit and realized-only
+//      fields alone are insufficient.
 //   3) full free quote balance
 //   4) recenter on live price, copying the template's grid type:
 //        geometric → preserve top/bottom ratio (same % per grid)
@@ -438,9 +439,60 @@ function stepDownLeverage(current) {
 function firstNamed(pairs) {
   for (const [name, v] of pairs) {
     const n = toNum(v);
-    if (n != null) return { name, n };
+    if (n != null) return { name, n, raw: v };
   }
-  return { name: null, n: null };
+  return { name: null, n: null, raw: null };
+}
+
+/** Find known PnL fields across response envelopes and nested buOrderData. */
+function firstNamedDeep(roots, aliases) {
+  const wanted = new Set(aliases.map((key) => String(key).toLowerCase()));
+  for (const [prefix, root] of roots) {
+    if (!root || typeof root !== "object") continue;
+    const queue = [{ value: root, path: prefix, depth: 0 }];
+    const seen = new Set();
+    let visited = 0;
+    for (let i = 0; i < queue.length && visited < 3000; i++) {
+      const current = queue[i];
+      if (!current.value || typeof current.value !== "object" || seen.has(current.value)) continue;
+      seen.add(current.value);
+      visited++;
+      for (const [key, value] of Object.entries(current.value)) {
+        const path = current.path ? current.path + "." + key : key;
+        if (wanted.has(String(key).toLowerCase())) {
+          const n = toNum(value);
+          if (n != null) return { name: path, n, raw: value };
+        }
+        if (value && typeof value === "object" && current.depth < 6) {
+          queue.push({ value, path, depth: current.depth + 1 });
+        }
+      }
+    }
+  }
+  return { name: null, n: null, raw: null };
+}
+
+/** Half-unit represented by a decimal string's final displayed digit. */
+function decimalHalfUnit(value) {
+  const raw = String(value ?? "").trim().toLowerCase();
+  if (!raw || toNum(raw) === 0) return 0;
+  const match = raw.match(/^[+-]?(?:(\d+)(?:\.(\d*))?|\.(\d+))(?:e([+-]?\d+))?$/i);
+  if (!match) return 0;
+  const decimals = (match[2] ?? match[3] ?? "").length;
+  const exponent = Number(match[4] || 0);
+  const halfUnit = 0.5 * (10 ** (exponent - decimals));
+  return Number.isFinite(halfUnit) ? halfUnit : 0;
+}
+
+/** Check a rounded total against the combined half-unit precision envelope. */
+function pnlReconciles(reported, components) {
+  if (!reported || !Array.isArray(components) || !components.length) return false;
+  const expected = components.reduce((sum, hit) => sum + hit.n, 0);
+  const tolerance =
+    decimalHalfUnit(reported.raw) +
+    components.reduce((sum, hit) => sum + decimalHalfUnit(hit.raw), 0) +
+    1e-15;
+  return Math.abs(reported.n - expected) <= Math.max(tolerance, 1e-12);
 }
 
 function arithMid(top, bottom) {
@@ -593,89 +645,119 @@ function isStopLossClose(bot, d) {
 }
 
 /**
- * Decide if the last finished bot was profitable.
+ * Decide profitability using the Pionex UI accounting identity:
+ *   totalProfit = gridProfit + currentTrendPnL
+ *   currentTrendPnL = totalTrendPnL + signed fundingFee
  *
- * Rules (in order):
- *   0) Hard veto if the bot closed on stop-loss (loss_stop).
- *   1) Hard veto if composed grid+trend or grid+float is <= 0.
- *   2) Hard veto if explicit bot-level totalProfit is <= 0 (except TP close).
- *   3) Pass on explicit totalProfit > 0, positive realized-only PnL,
- *      or composed grid+trend > 0.
- *   4) Take-profit exit is always a win (exchange only fires TP on profit).
- *   5) Positive gridProfit alone is a win when no explicit net-loss signal exists.
- *
- * Important: totalRealizedProfit is a realized-only metric, not the UI's net
- * Total Profit. A negative value must not override a positive gridProfit by
- * itself; keep it in diagnostics and use it only as a fallback when no
- * positive bot-level PnL component is available.
+ * Prefer explicit totalProfit, but reconcile it against available components.
+ * Manual cancellation is not a profitability signal. Stop-loss and forced
+ * liquidation are hard vetoes. Grid Profit and realized-only fields never
+ * authorize a restart by themselves. Incomplete or contradictory data fails
+ * closed as unknown.
  */
 function extractProfit(bot, d) {
-  const gridHit = firstNamed([
-    ["data.gridProfit", d.gridProfit],
-    ["data.grid_profit", d.grid_profit],
-    ["bot.gridProfit", bot?.gridProfit],
+  const roots = [["data", d], ["bot", bot]];
+  const gridHit = firstNamedDeep(roots, ["gridProfit", "grid_profit"]);
+  const currentTrendHit = firstNamedDeep(roots, [
+    "currentTrendPnL", "currentTrendPnl", "currentTrendProfit",
+    "trendPnL", "trendPnl", "trend_pnl",
   ]);
-  const trendHit = firstNamed([
-    ["data.totalTrendProfit", d.totalTrendProfit],
-    ["data.trendProfit", d.trendProfit],
-    ["data.total_trend_profit", d.total_trend_profit],
-    ["data.trend_profit", d.trend_profit],
-    ["data.currentTrendProfit", d.currentTrendProfit],
-    ["data.trendPnL", d.trendPnL],
-    ["data.trend_pnl", d.trend_pnl],
-    ["data.trendPnl", d.trendPnl],
-    ["data.totalTrendPnl", d.totalTrendPnl],
-    ["bot.totalTrendProfit", bot?.totalTrendProfit],
-    ["bot.trendProfit", bot?.trendProfit],
-    ["bot.trendPnL", bot?.trendPnL],
+  const totalTrendHit = firstNamedDeep(roots, [
+    "totalTrendPnL", "totalTrendPnl", "total_trend_pnl",
+    "totalTrendProfit", "total_trend_profit", "trendProfit", "trend_profit",
   ]);
-  const floatHit = firstNamed([
-    ["data.floatProfit", d.floatProfit],
-    ["data.unrealizedProfit", d.unrealizedProfit],
-    ["data.totalFloatProfit", d.totalFloatProfit],
-    ["bot.floatProfit", bot?.floatProfit],
-    ["bot.unrealizedProfit", bot?.unrealizedProfit],
+  const fundingHit = firstNamedDeep(roots, [
+    "fundingFee", "funding_fee", "fundingFeePayment", "funding_fee_payment",
+    "totalFundingFee", "total_funding_fee",
   ]);
-  // Only an explicit totalProfit represents the bot's reported net total here.
-  // Pionex documents that positive Grid Profit can coexist with negative
-  // Total P&L when the unrealized position component is losing.
-  const totalProfitHit = firstNamed([
-    ["data.totalProfit", d.totalProfit],
-    ["data.total_profit", d.total_profit],
-    ["bot.totalProfit", bot?.totalProfit],
-    ["bot.total_profit", bot?.total_profit],
+  const floatHit = firstNamedDeep(roots, [
+    "floatProfit", "floatingProfit", "floatPnL", "floatPnl",
+    "unrealizedProfit", "unrealizedPnL", "unrealizedPnl",
+    "totalFloatProfit", "total_float_profit",
   ]);
-  // Keep realized-only fields for diagnostics; they are not a substitute for
-  // total PnL and must not independently authorize or veto a restart.
-  const realizedHit = firstNamed([
-    ["data.realizedProfit", d.realizedProfit],
-    ["bot.realizedProfit", bot?.realizedProfit],
-    ["data.totalRealizedProfit", d.totalRealizedProfit],
-    ["data.total_realized_profit", d.total_realized_profit],
-    ["bot.totalRealizedProfit", bot?.totalRealizedProfit],
-    ["bot.total_realized_profit", bot?.total_realized_profit],
+  const totalProfitHit = firstNamedDeep(roots, ["totalProfit", "total_profit"]);
+  // Retained for diagnostics only: not a standalone net-PnL input.
+  const realizedHit = firstNamedDeep(roots, [
+    "realizedProfit", "realized_profit", "totalRealizedProfit", "total_realized_profit",
   ]);
 
   const grid = gridHit.n;
-  const trend = trendHit.n;
+  const currentTrend = currentTrendHit.n;
+  const totalTrend = totalTrendHit.n;
+  const fundingFee = fundingHit.n;
   const floatPnL = floatHit.n;
   const total = totalProfitHit.n;
   const realized = realizedHit.n;
+
+  // Pionex UI accounting identity:
+  // Total Profit = Grid Profit + Current trend PnL
+  // Current trend PnL = Total trend PnL + signed Funding Fee.
+  // Never apply abs() to funding: payments reduce PnL; receipts increase it.
+  const trendFromParts =
+    totalTrend != null && fundingFee != null ? totalTrend + fundingFee : null;
+  const trendConflict =
+    currentTrend != null &&
+    trendFromParts != null &&
+    !pnlReconciles(currentTrendHit, [totalTrendHit, fundingHit]);
+
+  const trend = currentTrend != null ? currentTrend : trendFromParts;
   const composed = grid != null && trend != null ? grid + trend : null;
-  const gridPlusFloat = grid != null && floatPnL != null ? grid + floatPnL : null;
+  const gridPlusFloat =
+    grid != null && floatPnL != null ? grid + floatPnL : null;
   const tpClose = isTakeProfitClose(bot, d);
   const slClose = isStopLossClose(bot, d);
+  const closeReason = [
+    d?.reasonBy, d?.reason_by, d?.closeReason, d?.close_reason,
+    bot?.reasonBy, bot?.reason_by,
+  ].find((value) => value != null && String(value).trim() !== "") ?? null;
+
+  const componentHits = grid != null && trend != null
+    ? [
+        gridHit,
+        currentTrend != null ? currentTrendHit : totalTrendHit,
+        ...(currentTrend != null ? [] : [fundingHit]),
+      ]
+    : grid != null && floatPnL != null
+      ? [gridHit, floatHit]
+      : [];
+
+  const totalConflict =
+    total != null &&
+    componentHits.length > 0 &&
+    !pnlReconciles(totalProfitHit, componentHits);
 
   const debug = {
     ...profitishFields(bot, "bot."),
     ...profitishFields(d, "data."),
-    reasonBy: d?.reasonBy ?? d?.reason_by ?? bot?.reasonBy ?? null,
+    closeReason,
     totalProfitSource: totalProfitHit.name,
+    gridProfitSource: gridHit.name,
+    currentTrendPnLSource: currentTrendHit.name,
+    totalTrendPnLSource: totalTrendHit.name,
+    fundingFeeSource: fundingHit.name,
     realizedOnlySource: realizedHit.name,
+    pnlBreakdown: {
+      totalProfit: total,
+      gridProfit: grid,
+      currentTrendPnL: currentTrend,
+      totalTrendPnL: totalTrend,
+      fundingFee,
+      derivedCurrentTrendPnL: trendFromParts,
+      derivedTotalProfit: composed,
+      floatPnL,
+      realizedOnlyPnL: realized,
+      fundingConvention: "signed: positive=credit, negative=payment",
+      totalReconcilesWithComponents:
+        total != null && componentHits.length > 0 ? !totalConflict : null,
+      trendComponentsReconcile:
+        currentTrend != null && trendFromParts != null ? !trendConflict : null,
+    },
     netPnlEvidence: total != null
       ? "explicit totalProfit"
       : composed != null
-        ? "gridProfit + trend PnL"
+        ? currentTrend != null
+          ? "gridProfit + currentTrendPnL"
+          : "gridProfit + totalTrendPnL + fundingFee"
         : gridPlusFloat != null
           ? "gridProfit + float PnL"
           : tpClose
@@ -683,126 +765,80 @@ function extractProfit(bot, d) {
             : "missing",
     tpClose,
     slClose,
+    totalConflict,
+    trendConflict,
   };
 
   if (slClose) {
-    const closeReason = String(
-      d?.reasonBy ?? d?.reason_by ?? d?.closeReason ?? d?.close_reason ??
-      bot?.reasonBy ?? bot?.reason_by ?? "",
-    ).toLowerCase();
-    const hardLossSource = closeReason.includes("liquidation")
+    const normalizedReason = String(closeReason || "").toLowerCase();
+    const hardLossSource = normalizedReason.includes("liquidation")
       ? "force_liquidation"
       : "loss_stop";
     return {
-      profit: 0,
-      source: hardLossSource,
-      grid,
-      trend,
-      floatPnL,
-      total,
-      realized,
-      tpClose,
-      slClose,
+      profit: 0, source: hardLossSource, grid, trend, currentTrend,
+      totalTrend, fundingFee, floatPnL, total, realized, tpClose, slClose,
       netPnlVerified: true,
       veto: [{ source: hardLossSource, n: 0 }],
       debug,
     };
   }
 
-  // An explicit bot-level total takes precedence over component estimates.
-  if (total != null) {
+  // Contradictory components indicate stale or semantically different fields.
+  // Do not guess even when one side happens to be positive.
+  if (trendConflict || totalConflict) {
     return {
-      profit: total,
-      source: totalProfitHit.name,
-      grid,
-      trend,
-      floatPnL,
-      total,
-      realized,
-      tpClose,
-      netPnlVerified: true,
+      profit: null, source: null, grid, trend, currentTrend,
+      totalTrend, fundingFee, floatPnL, total, realized, tpClose, slClose,
+      netPnlVerified: false,
+      reason: trendConflict
+        ? "current trend PnL does not reconcile with total trend PnL plus funding fee"
+        : "explicit totalProfit does not reconcile with its PnL components",
       debug,
     };
   }
 
-  // A take-profit close is an exchange-confirmed profitable exit. Use the
-  // grid amount when available; otherwise 1 is only a positive sentinel.
+  // A manual close is not inherently a loss. Trust a complete, reconciled
+  // net result regardless of whether reasonBy is user_cancel or another close.
+  if (total != null) {
+    return {
+      profit: total, source: totalProfitHit.name, grid, trend, currentTrend,
+      totalTrend, fundingFee, floatPnL, total, realized, tpClose,
+      netPnlVerified: true, debug,
+    };
+  }
+
+  if (composed != null) {
+    return {
+      profit: composed,
+      source: currentTrend != null
+        ? "composed:grid+currentTrendPnL"
+        : "composed:grid+totalTrendPnL+fundingFee",
+      grid, trend, currentTrend, totalTrend, fundingFee, floatPnL, total,
+      realized, tpClose, netPnlVerified: true, debug,
+    };
+  }
+
+  if (gridPlusFloat != null) {
+    return {
+      profit: gridPlusFloat, source: "composed:grid+floatPnL",
+      grid, trend, currentTrend, totalTrend, fundingFee, floatPnL, total,
+      realized, tpClose, netPnlVerified: true, debug,
+    };
+  }
+
+  // Take-profit close is a fallback only when complete PnL fields are absent.
   if (tpClose) {
     return {
       profit: grid != null && grid > 0 ? grid : 1,
       source: grid != null && grid > 0 ? "tp-close:gridProfit" : "tp-close",
-      grid,
-      trend,
-      floatPnL,
-      total,
-      realized,
-      tpClose,
-      netPnlVerified: true,
-      debug,
-    };
-  }
-
-  const veto = [];
-  if (composed != null && composed <= 0) {
-    veto.push(["composed:grid+trend", composed]);
-  }
-  if (gridPlusFloat != null && gridPlusFloat <= 0) {
-    veto.push(["composed:grid+float", gridPlusFloat]);
-  }
-  if (veto.length) {
-    return {
-      profit: veto[0][1],
-      source: veto[0][0],
-      grid,
-      trend,
-      floatPnL,
-      total,
-      realized,
-      tpClose,
-      netPnlVerified: true,
-      veto: veto.map(([source, n]) => ({ source, n })),
-      debug,
-    };
-  }
-
-  if (composed != null && composed > 0) {
-    return {
-      profit: composed,
-      source: "composed:grid+trend",
-      grid,
-      trend,
-      floatPnL,
-      total,
-      realized,
-      tpClose,
-      netPnlVerified: true,
-      debug,
-    };
-  }
-  if (gridPlusFloat != null && gridPlusFloat > 0) {
-    return {
-      profit: gridPlusFloat,
-      source: "composed:grid+float",
-      grid,
-      trend,
-      floatPnL,
-      total,
-      realized,
-      tpClose,
-      netPnlVerified: true,
-      debug,
+      grid, trend, currentTrend, totalTrend, fundingFee, floatPnL, total,
+      realized, tpClose, netPnlVerified: true, debug,
     };
   }
 
   return {
-    profit: null,
-    source: null,
-    grid,
-    trend,
-    floatPnL,
-    total,
-    realized,
-    tpClose,
+    profit: null, source: null, grid, trend, currentTrend, totalTrend,
+    fundingFee, floatPnL, total, realized, tpClose,
     netPnlVerified: false,
     reason: "authoritative net PnL unavailable; positive gridProfit or realized-only PnL alone is insufficient",
     debug,
@@ -948,11 +984,73 @@ function selfTest() {
       {},
       {
         gridProfit: "0.0000381",
-        trendProfit: "0.0000010",
+        currentTrendPnL: "0.0000010",
         totalProfit: "0.0000391",
       },
     ),
     { profit: 0.0000391, source: "data.totalProfit" },
+  );
+  // Post-close screenshot: manually cancelled, but complete net PnL is positive.
+  const manualCloseScreenshot = extractProfit(
+    {},
+    {
+      status: "finished",
+      reasonBy: "user_cancel",
+      gridProfit: "0.0000382",
+      currentTrendPnL: "0.00000166",
+      totalTrendPnL: "0.0000016",
+      fundingFeePayment: "0.0000000565",
+      totalProfit: "0.0000399",
+    },
+  );
+  assertEq(
+    "manual-close-screenshot-total-profit-reconciles",
+    manualCloseScreenshot,
+    { profit: 0.0000399, source: "data.totalProfit" },
+  );
+  if (manualCloseScreenshot.debug.pnlBreakdown.totalReconcilesWithComponents !== true) {
+    throw new Error("self-test manual-close screenshot must reconcile all displayed PnL components");
+  }
+  if (manualCloseScreenshot.debug.pnlBreakdown.trendComponentsReconcile !== true) {
+    throw new Error("self-test current trend must equal total trend plus signed funding");
+  }
+  assertEq(
+    "manual-close-with-negative-current-trend-is-unprofitable",
+    extractProfit(
+      {},
+      {
+        reasonBy: "user_cancel",
+        gridProfit: "0.0000382",
+        currentTrendPnL: "-0.00005",
+      },
+    ),
+    { profit: -0.0000118, source: "composed:grid+currentTrendPnL" },
+  );
+  assertEq(
+    "conflicting-total-and-component-pnl-is-unknown",
+    extractProfit(
+      {},
+      {
+        reasonBy: "user_cancel",
+        gridProfit: "0.0000382",
+        currentTrendPnL: "0.00000166",
+        totalProfit: "-0.0002",
+      },
+    ),
+    { profit: null, source: null },
+  );
+  assertEq(
+    "conflicting-trend-components-are-unknown",
+    extractProfit(
+      {},
+      {
+        gridProfit: "0.5",
+        currentTrendPnL: "0.25",
+        totalTrendPnL: "0.2",
+        fundingFeePayment: "-0.1",
+      },
+    ),
+    { profit: null, source: null },
   );
 
   assertEq(
@@ -1001,9 +1099,12 @@ function selfTest() {
     { profit: -1.5, source: "composed:grid+float" },
   );
   assertEq(
-    "grid-plus-negative-trend-vetoes",
-    extractProfit({}, { gridProfit: "0.5", totalTrendProfit: "-2.0" }),
-    { profit: -1.5, source: "composed:grid+trend" },
+    "grid-plus-negative-trend-with-zero-funding-vetoes",
+    extractProfit(
+      {},
+      { gridProfit: "0.5", totalTrendPnL: "-2.0", fundingFeePayment: "0" },
+    ),
+    { profit: -1.5, source: "composed:grid+totalTrendPnL+fundingFee" },
   );
   assertEq(
     "true-total-positive",
@@ -1014,9 +1115,30 @@ function selfTest() {
     { profit: 1.2, source: "data.totalProfit" },
   );
   assertEq(
-    "composed-when-both-legs-positive",
-    extractProfit({}, { gridProfit: "0.5", totalTrendProfit: "0.25" }),
-    { profit: 0.75, source: "composed:grid+trend" },
+    "composed-when-current-trend-is-explicit",
+    extractProfit({}, { gridProfit: "0.5", currentTrendPnL: "0.25" }),
+    { profit: 0.75, source: "composed:grid+currentTrendPnL" },
+  );
+  assertEq(
+    "total-trend-plus-funding-derives-current-trend",
+    extractProfit(
+      {},
+      { gridProfit: "0.5", totalTrendPnL: "0.2", fundingFeePayment: "0.05" },
+    ),
+    { profit: 0.75, source: "composed:grid+totalTrendPnL+fundingFee" },
+  );
+  assertEq(
+    "negative-funding-payment-reduces-total-pnl",
+    extractProfit(
+      {},
+      { gridProfit: "0.5", totalTrendPnL: "0.2", fundingFeePayment: "-0.8" },
+    ),
+    { profit: -0.1, source: "composed:grid+totalTrendPnL+fundingFee" },
+  );
+  assertEq(
+    "missing-funding-fee-does-not-assume-zero",
+    extractProfit({}, { gridProfit: "0.5", totalTrendPnL: "0.25" }),
+    { profit: null, source: null },
   );
   assertEq(
     "zero-total-is-not-profitable",
@@ -1041,17 +1163,33 @@ function selfTest() {
     { profit: 0.00879809, source: "tp-close:gridProfit" },
   );
   assertEq(
-    "take-profit-close-is-authoritative-without-totalProfit",
+    "take-profit-close-does-not-override-negative-complete-net-pnl",
     extractProfit(
       {},
       {
         gridProfit: "0.00879809",
-        trendProfit: "-0.00434",
-        totalRealizedProfit: "-1.3587",
+        currentTrendPnL: "-0.01",
         reasonBy: "profit_stop",
       },
     ),
-    { profit: 0.00879809, source: "tp-close:gridProfit" },
+    { profit: -0.00120191, source: "composed:grid+currentTrendPnL" },
+  );
+  assertEq(
+    "nested-buOrderData-pnl-fields-are-found",
+    extractProfit(
+      {},
+      {
+        buOrderData: {
+          gridProfit: "0.0000382",
+          totalTrendPnL: "0.0000016",
+          fundingFeePayment: "0.0000000565",
+        },
+      },
+    ),
+    {
+      profit: 0.0000398565,
+      source: "composed:grid+totalTrendPnL+fundingFee",
+    },
   );
   assertEq(
     "totalRealized-only-does-not-establish-net-profit",
