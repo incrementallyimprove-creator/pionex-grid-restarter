@@ -627,20 +627,29 @@ function extractProfit(bot, d) {
     ["bot.floatProfit", bot?.floatProfit],
     ["bot.unrealizedProfit", bot?.unrealizedProfit],
   ]);
-  const totalHit = firstNamed([
+  // totalProfit is the bot-level Total Profit shown in the Pionex UI.
+  // realizedProfit / totalRealizedProfit are separate realized-only metrics;
+  // do not treat a negative realized-only value as the bot's net total PnL.
+  const totalProfitHit = firstNamed([
     ["data.totalProfit", d.totalProfit],
     ["data.total_profit", d.total_profit],
     ["bot.totalProfit", bot?.totalProfit],
+    ["bot.total_profit", bot?.total_profit],
+  ]);
+  const realizedHit = firstNamed([
     ["data.realizedProfit", d.realizedProfit],
     ["bot.realizedProfit", bot?.realizedProfit],
     ["data.totalRealizedProfit", d.totalRealizedProfit],
     ["data.total_realized_profit", d.total_realized_profit],
+    ["bot.totalRealizedProfit", bot?.totalRealizedProfit],
+    ["bot.total_realized_profit", bot?.total_realized_profit],
   ]);
 
   const grid = gridHit.n;
   const trend = trendHit.n;
   const floatPnL = floatHit.n;
-  const total = totalHit.n;
+  const total = totalProfitHit.n;
+  const realized = realizedHit.n;
   const composed =
     grid != null && trend != null ? grid + trend : null;
   const gridPlusFloat =
@@ -652,6 +661,8 @@ function extractProfit(bot, d) {
     ...profitishFields(bot, "bot."),
     ...profitishFields(d, "data."),
     reasonBy: d?.reasonBy ?? d?.reason_by ?? bot?.reasonBy ?? null,
+    totalProfitSource: totalProfitHit.name,
+    realizedOnlySource: realizedHit.name,
     tpClose,
     slClose,
   };
@@ -664,6 +675,7 @@ function extractProfit(bot, d) {
       trend,
       floatPnL,
       total,
+      realized,
       tpClose,
       slClose,
       veto: [{ source: "loss_stop", n: 0 }],
@@ -680,18 +692,12 @@ function extractProfit(bot, d) {
     veto.push(["composed:grid+float", gridPlusFloat]);
   }
 
-  if (total != null && total <= 0) {
-    const gridAbs = Math.abs(grid ?? 0);
-    const totalAbs = Math.abs(total);
-    const plausible =
-      !tpClose &&
-      (trend != null ||
-        floatPnL != null ||
-        gridAbs === 0 ||
-        totalAbs <= gridAbs * 20 + 0.5);
-    if (plausible) {
-      veto.push([totalHit.name, total]);
-    }
+  // Only an explicit bot-level totalProfit is authoritative for the UI's
+  // net Total Profit. A negative totalRealizedProfit can coexist with a
+  // positive grid/trend result (as in the SOL/ETH incident), so it is kept
+  // for diagnostics and only used as a fallback when no positive leg exists.
+  if (total != null && total <= 0 && !tpClose) {
+    veto.push([totalProfitHit.name, total]);
   }
 
   if (veto.length) {
@@ -702,6 +708,7 @@ function extractProfit(bot, d) {
       trend,
       floatPnL,
       total,
+      realized,
       tpClose,
       veto: veto.map(([source, n]) => ({ source, n })),
       debug,
@@ -711,11 +718,25 @@ function extractProfit(bot, d) {
   if (total != null && total > 0) {
     return {
       profit: total,
-      source: totalHit.name,
+      source: totalProfitHit.name,
       grid,
       trend,
       floatPnL,
       total,
+      realized,
+      tpClose,
+      debug,
+    };
+  }
+  if (realized != null && realized > 0) {
+    return {
+      profit: realized,
+      source: realizedHit.name,
+      grid,
+      trend,
+      floatPnL,
+      total,
+      realized,
       tpClose,
       debug,
     };
@@ -728,6 +749,7 @@ function extractProfit(bot, d) {
       trend,
       floatPnL,
       total,
+      realized,
       tpClose,
       debug,
     };
@@ -742,6 +764,7 @@ function extractProfit(bot, d) {
       trend,
       floatPnL,
       total,
+      realized,
       tpClose,
       debug,
     };
@@ -755,6 +778,21 @@ function extractProfit(bot, d) {
       trend,
       floatPnL,
       total,
+      realized,
+      tpClose,
+      debug,
+    };
+  }
+
+  if (realized != null && realized <= 0) {
+    return {
+      profit: realized,
+      source: realizedHit.name,
+      grid,
+      trend,
+      floatPnL,
+      total,
+      realized,
       tpClose,
       debug,
     };
@@ -767,6 +805,7 @@ function extractProfit(bot, d) {
     trend,
     floatPnL,
     total,
+    realized,
     tpClose,
     reason: "no profitable signal",
     debug,
@@ -908,12 +947,34 @@ function selfTest() {
   );
 
   assertEq(
-    "grid-positive-total-negative",
+    "negative-realized-only-does-not-veto-positive-grid",
     extractProfit(
       {},
       { gridProfit: "0.4318644156", totalRealizedProfit: "-2.2622086066621066" },
     ),
-    { profit: -2.2622086066621066, source: "data.totalRealizedProfit" },
+    { profit: 0.4318644156, source: "data.gridProfit" },
+  );
+  // Exact SOL/ETH incident from the pre-fix Actions run:
+  // gridProfit was green, totalRealizedProfit negative, close reason user_cancel.
+  assertEq(
+    "sol-eth-user-cancel-with-positive-grid",
+    extractProfit(
+      {},
+      {
+        gridProfit: "0.000038268311",
+        totalRealizedProfit: "-0.000311509999999939",
+        reasonBy: "user_cancel",
+      },
+    ),
+    { profit: 0.000038268311, source: "data.gridProfit" },
+  );
+  assertEq(
+    "explicit-negative-total-profit-still-vetoes",
+    extractProfit(
+      {},
+      { gridProfit: "0.000038268311", totalProfit: "-0.00031151" },
+    ),
+    { profit: -0.00031151, source: "data.totalProfit" },
   );
   assertEq(
     "grid-only-positive-is-enough",
@@ -950,8 +1011,8 @@ function selfTest() {
   );
   assertEq(
     "zero-total-is-not-profitable",
-    extractProfit({}, { gridProfit: "0.5", totalRealizedProfit: "0" }),
-    { profit: 0, source: "data.totalRealizedProfit" },
+    extractProfit({}, { gridProfit: "0.5", totalProfit: "0" }),
+    { profit: 0, source: "data.totalProfit" },
   );
   assertEq(
     "empty-strings-are-missing",
