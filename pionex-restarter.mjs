@@ -820,7 +820,7 @@ function extractProfit(bot, d) {
 
   if (gridPlusFloat != null) {
     return {
-      profit: gridPlusFloat, source: "composed:grid+floatPnL",
+      profit: gridPlusFloat, source: "composed:grid+float",
       grid, trend, currentTrend, totalTrend, fundingFee, floatPnL, total,
       realized, tpClose, netPnlVerified: true, debug,
     };
