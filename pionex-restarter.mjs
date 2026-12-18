@@ -871,6 +871,42 @@ function selfTest() {
   if (missingLimitPrice.valid || missingLimitPrice.errors.length !== 2) {
     throw new Error("self-test must fail closed when price-limit stop types have no limit prices");
   }
+  // Pionex detail response: PnL lives beside buOrderData, where TP/SL
+  // configuration lives. Preserve both so a green UI result is not discarded.
+  const wrappedProfitDetail = extractFuturesGridOrderData({
+    result: true,
+    data: {
+      status: "finished",
+      reasonBy: "manual",
+      gridProfit: "0.0000381",
+      trendProfit: "0.0000010",
+      totalProfit: "0.0000391",
+      buOrderData: {
+        profitStop: "0.0015",
+        profitStopType: "profit_ratio",
+        lossStop: "-0.51",
+        lossStopType: "profit_ratio",
+      },
+    },
+  });
+  if (
+    wrappedProfitDetail?.gridProfit !== "0.0000381" ||
+    wrappedProfitDetail?.trendProfit !== "0.0000010" ||
+    wrappedProfitDetail?.totalProfit !== "0.0000391" ||
+    wrappedProfitDetail?.profitStop !== "0.0015" ||
+    wrappedProfitDetail?.lossStop !== "-0.51"
+  ) {
+    throw new Error(
+      "self-test wrapped futures-grid detail must retain outer PnL and nested TP/SL fields: " +
+      JSON.stringify(wrappedProfitDetail),
+    );
+  }
+  assertEq(
+    "screenshot-green-wrapped-detail",
+    extractProfit({}, wrappedProfitDetail),
+    { profit: 0.0000391, source: "data.totalProfit" },
+  );
+
   assertEq(
     "grid-positive-total-negative",
     extractProfit(
@@ -1403,11 +1439,25 @@ function extractFuturesGridOrderData(response) {
     response?.data?.data,
     response?.data,
   ];
-  return candidates.find((candidate) =>
-    candidate && typeof candidate === "object" &&
+  const stopConfig = candidates.find((candidate) =>
+    candidate && typeof candidate === "object" && !Array.isArray(candidate) &&
     ("lossStop" in candidate || "lossStopType" in candidate ||
      "profitStop" in candidate || "profitStopType" in candidate)
-  ) || null;
+  );
+  if (!stopConfig) return null;
+
+  // Pionex can place PnL/close metadata on the detail envelope while putting
+  // TP/SL fields in data.buOrderData. Returning only that nested object loses
+  // the green PnL shown in the UI and makes the restart gate misclassify wins.
+  // Merge outer-to-inner so the most specific detail and stop fields win.
+  const roots = [
+    response,
+    response?.data,
+    response?.data?.data,
+  ].filter((value) =>
+    value && typeof value === "object" && !Array.isArray(value)
+  );
+  return Object.assign({}, ...roots, stopConfig);
 }
 
 function stopValueMatches(actualValue, expectedValue) {
