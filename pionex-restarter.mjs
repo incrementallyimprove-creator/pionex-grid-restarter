@@ -660,11 +660,11 @@ function extractProfit(bot, d) {
   const gridHit = firstNamedDeep(roots, ["gridProfit", "grid_profit"]);
   const currentTrendHit = firstNamedDeep(roots, [
     "currentTrendPnL", "currentTrendPnl", "currentTrendProfit",
-    "trendPnL", "trendPnl", "trend_pnl",
+    "trendPnL", "trendPnl", "trend_pnl", "trendProfit", "trend_profit",
   ]);
   const totalTrendHit = firstNamedDeep(roots, [
     "totalTrendPnL", "totalTrendPnl", "total_trend_pnl",
-    "totalTrendProfit", "total_trend_profit", "trendProfit", "trend_profit",
+    "totalTrendProfit", "total_trend_profit",
   ]);
   const fundingHit = firstNamedDeep(roots, [
     "fundingFee", "funding_fee", "fundingFeePayment", "funding_fee_payment",
@@ -1117,6 +1117,14 @@ function selfTest() {
   assertEq(
     "composed-when-current-trend-is-explicit",
     extractProfit({}, { gridProfit: "0.5", currentTrendPnL: "0.25" }),
+    { profit: 0.75, source: "composed:grid+currentTrendPnL" },
+  );
+  assertEq(
+    "unprefixed-trendProfit-is-current-and-not-double-counted",
+    extractProfit(
+      {},
+      { gridProfit: "0.5", trendProfit: "0.25", fundingFeePayment: "0.05" },
+    ),
     { profit: 0.75, source: "composed:grid+currentTrendPnL" },
   );
   assertEq(
