@@ -583,8 +583,12 @@ function isStopLossClose(bot, d) {
       r === "stop_loss" ||
       r === "lossstop" ||
       r === "stoploss" ||
+      r === "force_liquidation" ||
+      r === "liquidation" ||
       r.includes("loss_stop") ||
-      r.includes("stop_loss"),
+      r.includes("stop_loss") ||
+      r.includes("force_liquidation") ||
+      r.includes("liquidation"),
   );
 }
 
@@ -682,9 +686,16 @@ function extractProfit(bot, d) {
   };
 
   if (slClose) {
+    const closeReason = String(
+      d?.reasonBy ?? d?.reason_by ?? d?.closeReason ?? d?.close_reason ??
+      bot?.reasonBy ?? bot?.reason_by ?? "",
+    ).toLowerCase();
+    const hardLossSource = closeReason.includes("liquidation")
+      ? "force_liquidation"
+      : "loss_stop";
     return {
       profit: 0,
-      source: "loss_stop",
+      source: hardLossSource,
       grid,
       trend,
       floatPnL,
@@ -693,7 +704,7 @@ function extractProfit(bot, d) {
       tpClose,
       slClose,
       netPnlVerified: true,
-      veto: [{ source: "loss_stop", n: 0 }],
+      veto: [{ source: hardLossSource, n: 0 }],
       debug,
     };
   }
@@ -1073,6 +1084,18 @@ function selfTest() {
     "loss-stop-vetoes-positive-grid-only",
     extractProfit({}, { gridProfit: "0.5", reasonBy: "stop_loss" }),
     { profit: 0, source: "loss_stop" },
+  );
+  assertEq(
+    "force-liquidation-vetoes-stale-positive-total",
+    extractProfit(
+      {},
+      {
+        gridProfit: "0.5",
+        totalProfit: "1.2",
+        reasonBy: "force_liquidation",
+      },
+    ),
+    { profit: 0, source: "force_liquidation" },
   );
 
   // Spending precision helpers
