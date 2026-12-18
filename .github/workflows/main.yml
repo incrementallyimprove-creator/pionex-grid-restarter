@@ -103,6 +103,8 @@ jobs:
                 echo "**Result:** Bot was created and persisted TP/SL settings were verified."
               elif grep -qiE 'Already running|running bot|skip \(restart-only' run-result.txt; then
                 echo "**Result:** Skipped — a bot is already running (restart-only mode)."
+              elif grep -qiE 'Could not verify net bot PnL|Could not read last bot profit' run-result.txt; then
+                echo "**Result:** Skipped — Pionex did not return verifiable net bot PnL; positive Grid Profit or realized-only fields are insufficient."
               elif grep -qiE 'not profitable|Last bot was not profitable|loss_stop|stop.loss' run-result.txt; then
                 echo "**Result:** Skipped — last finished bot was not treated as profitable."
               elif grep -qiE 'No valid quote investment fits the available balance at Pionex spending precision' run-result.txt; then
