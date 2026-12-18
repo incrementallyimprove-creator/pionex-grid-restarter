@@ -955,7 +955,7 @@ function selfTest() {
       {},
       { gridProfit: "0.4318644156", totalRealizedProfit: "-2.2622086066621066" },
     ),
-    { profit: 0.4318644156, source: "data.gridProfit" },
+    { profit: 0.4318644156, source: "gridProfit" },
   );
   // Exact SOL/ETH incident from the pre-fix Actions run:
   // gridProfit was green, totalRealizedProfit negative, close reason user_cancel.
@@ -969,7 +969,7 @@ function selfTest() {
         reasonBy: "user_cancel",
       },
     ),
-    { profit: 0.000038268311, source: "data.gridProfit" },
+    { profit: 0.000038268311, source: "gridProfit" },
   );
   assertEq(
     "explicit-negative-total-profit-still-vetoes",
