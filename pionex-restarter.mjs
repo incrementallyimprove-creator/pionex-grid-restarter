@@ -1030,7 +1030,7 @@ function selfTest() {
     { profit: 0.00879809, source: "tp-close:gridProfit" },
   );
   assertEq(
-    "tp-close-with-composed-prefers-composed",
+    "take-profit-close-is-authoritative-without-totalProfit",
     extractProfit(
       {},
       {
@@ -1040,7 +1040,7 @@ function selfTest() {
         reasonBy: "profit_stop",
       },
     ),
-    { profit: 0.00445809, source: "composed:grid+trend" },
+    { profit: 0.00879809, source: "tp-close:gridProfit" },
   );
   assertEq(
     "totalRealized-only-does-not-establish-net-profit",
