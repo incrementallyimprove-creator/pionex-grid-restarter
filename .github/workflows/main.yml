@@ -129,7 +129,7 @@ jobs:
               echo "**Key lines from script:**"
               echo ""
               echo '```'
-              grep -iE 'BOT CREATED|Already running|not profitable|skip|checkParams|created|failed|profit|pair|message|githubAccount|githubRepo|exitCode|error|range|row|investment|investmentPrecision|quotePrecision|minimumAtSpendingPrecision|additionalCapitalRequired|precisionOnlyCreateFallback|leverageFallback|selectedLeverage|maxInvestment|templateLeverage|mid off|midErr|adaptiveRowFallback|selectedRow|attemptedRows|restartStopConfiguration|resolvedStops|stopConfigVerification|lossStopType|profitStopType|lossStop|profitStop' run-result.txt | tail -40 || cat run-result.txt
+              grep -iE 'BOT CREATED|Already running|not profitable|skip|checkParams|created|failed|profit|pnlBreakdown|netPnlEvidence|trendPnL|totalTrend|fundingFee|realized|pair|message|githubAccount|githubRepo|exitCode|error|range|row|investment|investmentPrecision|quotePrecision|minimumAtSpendingPrecision|additionalCapitalRequired|precisionOnlyCreateFallback|leverageFallback|selectedLeverage|maxInvestment|templateLeverage|mid off|midErr|adaptiveRowFallback|selectedRow|attemptedRows|restartStopConfiguration|resolvedStops|stopConfigVerification|lossStopType|profitStopType|lossStop|profitStop' run-result.txt | tail -40 || cat run-result.txt
               echo '```'
             fi
 
