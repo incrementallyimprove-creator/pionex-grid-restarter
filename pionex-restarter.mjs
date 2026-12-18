@@ -590,15 +590,18 @@ function isStopLossClose(bot, d) {
  * Decide if the last finished bot was profitable.
  *
  * Rules (in order):
- *   0) Hard veto if the bot closed on stop-loss (loss_stop) — never copy a loser
- *      even when totalRealizedProfit is a stale/account-level positive
- *   1) Hard veto if composed grid+trend or grid+float is <= 0
- *   2) Hard veto if totalRealized/totalProfit is <= 0 AND plausible vs grid
- *      (skip veto when total is out-of-scale / stale, or on TP close)
- *   3) Pass on total > 0 (prefer explicit UI total) or composed > 0
- *   4) Take-profit exit is always a win (exchange only fires TP on profit)
- *   5) Positive gridProfit alone is a win on a closed bot when no loss signal
- *      (TP or manual close — grid trades settled in the green)
+ *   0) Hard veto if the bot closed on stop-loss (loss_stop).
+ *   1) Hard veto if composed grid+trend or grid+float is <= 0.
+ *   2) Hard veto if explicit bot-level totalProfit is <= 0 (except TP close).
+ *   3) Pass on explicit totalProfit > 0, positive realized-only PnL,
+ *      or composed grid+trend > 0.
+ *   4) Take-profit exit is always a win (exchange only fires TP on profit).
+ *   5) Positive gridProfit alone is a win when no explicit net-loss signal exists.
+ *
+ * Important: totalRealizedProfit is a realized-only metric, not the UI's net
+ * Total Profit. A negative value must not override a positive gridProfit by
+ * itself; keep it in diagnostics and use it only as a fallback when no
+ * positive bot-level PnL component is available.
  */
 function extractProfit(bot, d) {
   const gridHit = firstNamed([
