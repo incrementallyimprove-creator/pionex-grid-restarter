@@ -565,7 +565,7 @@ function isTakeProfitClose(bot, d) {
   );
 }
 
-/** Stop-loss close (UI: "Stop Loss Triggered"). Never copy — even if a stale total looks green. */
+/** Hard-loss close: stop-loss or forced liquidation. Never copy, even if a stale total looks green. */
 function isStopLossClose(bot, d) {
   const reasons = [
     d?.reasonBy,
