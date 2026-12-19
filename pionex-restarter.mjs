@@ -2265,7 +2265,8 @@ async function run() {
   // Pionex checkParams/create use quoteInvestment in the market's quote asset.
   // investCoin on the create payload separately selects the user's funding
   // currency and lets Pionex perform its supported conversion.
-  const quoteCapital = fundingConversion.quoteInvestment;
+  const quoteCapitalExact = fundingConversion.quoteInvestment;
+  const quoteCapital = fundingConversion.quoteInvestmentNumber;
 
   const { price: currentPrice, source: priceSource } = await resolveCurrentPrice(base, quote);
   if (!(currentPrice > 0)) {
@@ -2280,7 +2281,7 @@ async function run() {
   // Probe at high decimal precision, then let checkParams provide the actual
   // quote_investment spending limit. market.quotePrecision applies to grid prices.
   let investmentPrecision = MAX_QUOTE_INVESTMENT_DECIMALS;
-  let investment = roundInvestment(quoteCapital, quote, investmentPrecision);
+  let investment = roundInvestment(quoteCapitalExact, quote, investmentPrecision);
   const templateSettings = resolveTemplateSettings(d);
   if (!templateSettings.valid) {
     return {
@@ -2685,7 +2686,7 @@ async function run() {
       }));
 
       investmentPrecision = Math.min(investmentPrecision, spendDp);
-      investment = roundInvestment(quoteCapital, quote, investmentPrecision);
+      investment = roundInvestment(quoteCapitalExact, quote, investmentPrecision);
       requestedInvestment = toNum(investment);
       leverageFallback.requestedInvestment = investment;
       leverageFallback.investmentPrecision = investmentPrecision;
