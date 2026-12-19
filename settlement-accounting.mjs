@@ -97,8 +97,8 @@ export function evaluateSettlement(bot, detail) {
 
   const investSourceHit = findValue(roots, ["investmentFrom", "investment_from"]);
   const investmentFrom = normalizedString(investSourceHit);
-  if (investmentFrom && investmentFrom !== "USER") {
-    return unknown("investment source is not confirmed as user-funded", { investmentFrom });
+  if (investmentFrom !== "USER") {
+    return unknown("investment source is not explicitly confirmed as user-funded", { investmentFrom });
   }
 
   const blockers = [
@@ -112,11 +112,25 @@ export function evaluateSettlement(bot, detail) {
     if (state.invalid) return unknown(label + " field is malformed", { accountingBlocker: label, field: state.field });
     if (state.nonZero) return unknown(label + " is non-zero and its netting/currency basis is not safely established", { accountingBlocker: label, field: state.field });
   }
+  const shareRatioHit = findValue(roots, ["shareRatio", "share_ratio"]);
+  if (shareRatioHit.found) {
+    const shareRatio = parseDecimal(shareRatioHit.value);
+    if (!shareRatio || compare(shareRatio, { n: 1n, d: 1n }) !== 0) {
+      return unknown("profit-sharing ratio is not explicitly neutral (1.0)", { accountingBlocker: "shareRatio", shareRatio: shareRatioHit.value });
+    }
+  }
 
   const quoteHit = findValue(roots, ["quote", "quoteCoin", "quote_coin"]);
   const quote = quoteHit.found ? String(quoteHit.value).trim().toUpperCase() : null;
-  const investCoinHit = findValue(roots, ["investCoin", "uiInvestCoin", "invest_coin", "ui_invest_coin"]);
-  const investCoin = normalizedString(investCoinHit);
+  const investCoinHit = findValue(roots, ["investCoin", "invest_coin"]);
+  const uiInvestCoinHit = findValue(roots, ["uiInvestCoin", "ui_invest_coin"]);
+  const investCoin = normalizedString(investCoinHit) || normalizedString(uiInvestCoinHit);
+  if (investCoinHit.found && uiInvestCoinHit.found &&
+      normalizedString(investCoinHit) !== normalizedString(uiInvestCoinHit)) {
+    return unknown("API and UI investment-currency fields conflict", {
+      investCoin: normalizedString(investCoinHit), uiInvestCoin: normalizedString(uiInvestCoinHit),
+    });
+  }
   if (!investCoin || (investCoin !== "USDT" && (!quote || investCoin !== quote))) {
     return unknown("investment currency cannot be matched unambiguously to the order quote currency", { investCoin, quote });
   }
