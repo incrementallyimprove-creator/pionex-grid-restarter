@@ -2,7 +2,9 @@ import { BOT_ORDER_STATUS, fetchBotOrders } from "./pionex-bot-orders.mjs";
 import { decideProfitability, evaluateSettlement } from "./settlement-accounting.mjs";
 import {
   buildCheckFundingFields,
+  buildCheckOrderData,
   buildCreateFundingFields,
+  buildCreateOrderData,
   convertFundingAmountToQuote,
   getFreeBalanceFromBalances,
   isBelowStableQuoteMinimum,
@@ -2415,9 +2417,8 @@ async function run() {
       lossStopDelay: Number(d.lossStopDelay) || 0,
       ...(profitStopType === "price_limit" ? { profitStopLimitPrice } : {}),
       ...(lossStopType === "price_limit" ? { lossStopLimitPrice } : {}),
-      ...buildCreateFundingFields(fundingConfig),
     };
-    return buOrderData;
+    return buildCreateOrderData(buOrderData, fundingConfig);
   };
 
   const buildCheckBuOrderData = (quoteInvestment = investment) => {
@@ -2429,9 +2430,8 @@ async function run() {
       trend,
       leverage,
       quote_investment: String(quoteInvestment),
-      ...buildCheckFundingFields(fundingConfig),
     };
-    return buOrderData;
+    return buildCheckOrderData(buOrderData, fundingConfig);
   };
 
   let checkRaw = null;
