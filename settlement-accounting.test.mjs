@@ -26,6 +26,9 @@ r = evaluateSettlement(q({ closeSellModel: "TO_USDT", unlockUsdtAmount: "3.4", u
 assert.equal(r.status, "profit");
 assert.equal(r.investedAmount, 3.2);
 assert.equal(r.conversion, "quoteInvestment * openQuotePrice");
+r = evaluateSettlement(q({ closeSellModel: "TO_USDT", unlockUsdtAmount: "3.4", usdtInvestment: "0", openQuotePrice: "2000" }), {});
+assert.equal(r.status, "profit", "zero non-applicable USDT field falls back to documented quote conversion");
+assert.equal(r.investedAmount, 3.2);
 r = evaluateSettlement(q({ closeSellModel: "TO_QUOTE", investCoin: "USDT", quoteInvestment: "3.2", usdtInvestment: "3.2", openQuotePrice: "2000", unlockQuoteAmount: "0.0017" }), {});
 assert.equal(r.status, "profit");
 assert.equal(r.conversion, "USDT investment / openQuotePrice");
