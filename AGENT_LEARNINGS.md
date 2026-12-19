@@ -1,0 +1,141 @@
+# Agent learning notes
+
+This is the repository's durable engineering memory for future agents. It records verified architecture, operational boundaries, failure patterns, and open issues. Treat incident notes as dated evidence, not proof that the current code still behaves the same way: re-check relevant source and workflows before acting.
+
+## 1. System map
+
+| Path | Responsibility |
+| --- | --- |
+| pionex-restarter.mjs | Main restarter: discovers bots, applies restart eligibility, selects/copies a template, validates intended settings, and creates a replacement when eligible. |
+| pionex-bot-orders.mjs | Finished/running order retrieval and order-detail / profit extraction helpers. |
+| settlement-accounting.mjs | Pure settlement-return comparison and the profitability decision hierarchy. |
+| hv-gate.mjs | High-volatility safety gate used before the live restarter. |
+| adaptive-row-fallback.mjs | Narrow runtime patch for the documented adaptive-row behavior. Inspect its current scope before modifying it. |
+| *.test.mjs | Standalone regression tests for helper modules. The main restarter also has a --self-test mode. |
+| .github/workflows/tests.yml | Tests-only CI workflow. |
+| .github/workflows/main.yml | LIVE workflow, invoked by the external dispatcher; can reach Pionex and create a bot. |
+| .github/workflows/pionex-restarter.yml | Manual/reference workflow file which also contains live Pionex execution steps. Do not dispatch it for tests. |
+
+Useful focused documentation: [RESTART_DEFAULTS.md](./RESTART_DEFAULTS.md), [LEVERAGE_FALLBACK.md](./LEVERAGE_FALLBACK.md), and [SCHEDULE_RELIABILITY.md](./SCHEDULE_RELIABILITY.md).
+
+## 2. Financial-accounting invariants
+
+### Grid profit is not total profitability
+
+Pionex exposes multiple profit concepts. A positive gridProfit is only a component and must not be treated as proof that the user's total capital grew. A summary field such as totalRealizedProfit, a shared-profit amount, and the actual unlocked return can describe different accounting concepts or scopes. Inspect the complete closed-order detail payload and reconcile principal and return on a like-for-like basis.
+
+Do not infer a win from a positive grid component alone. Do not infer a loss from a single stale or contradictory aggregate either. Use the existing hierarchy and require authoritative, reconciled evidence.
+
+### Settlement comparison must use actual returned proceeds
+
+The evaluator in settlement-accounting.mjs is designed to compare the return field selected by the close mode with user-funded principal expressed in the same currency:
+
+- closeSellModel=TO_QUOTE: use unlockQuoteAmount; baseline must be in the order's quote currency.
+- closeSellModel=TO_USDT: use unlockUsdtAmount; baseline must be in USDT.
+- Use the documented openQuotePrice conversion only when investment and return currencies differ and the required values reconcile.
+- Never substitute the other unlock field merely because the selected one is missing.
+- Preserve exact decimal / BigInt rational arithmetic. A floating-point comparison can misclassify tiny coin-denominated returns.
+- A settlement pass means returned proceeds are strictly greater than invested principal. Equality is break-even, not profit.
+
+The evaluator intentionally fails closed when it cannot establish that capital is user-funded or when extra capital, withdrawals, bonus funding, triggers, sharing, or other fields make the netting basis ambiguous. Re-check the current blocker list before changing it; do not remove a blocker merely to make a sample pass.
+
+### Keep the profitability decision hierarchy intact
+
+The current pure decision function in decideProfitability distinguishes hard-loss evidence, a confirmed take-profit close, a verified settlement comparison, and reconciled net-PnL fallback. In particular:
+
+1. Stop-loss / liquidation evidence must veto a positive-looking stale profit or settlement field.
+2. A confirmed take-profit close may pass despite a negative ROI/settlement figure only when there is no hard-loss evidence.
+3. A verified settlement comparison takes precedence over contradictory PnL summaries.
+4. A verified non-profitable settlement must not be overridden by a positive PnL summary.
+5. Fall back to PnL only when it is marked complete and reconciled; otherwise remain unknown / skip.
+
+When editing the hierarchy, update tests that exercise the production decision function, not just the arithmetic helper. Re-read the current implementation because extraction booleans and status fields determine which branch executes.
+
+## 3. Profit-sharing ratio: open false-rejection issue
+
+**Status: open in the checked-in source inspected on 2026-12-19. This document does not claim that the code has been fixed.**
+
+### Observed failure
+
+A run after the 2026-12-19 SOL/ETH incident selected the correct finished order and then skipped because the sharing-ratio guard required an explicitly neutral ratio. The observed payload was reported as:
+
+- Pair: SOL/ETH
+- Closing reason: user_cancel
+- shareRatio=0
+- sharedProfit=0
+- The order summary also showed positive grid-profit and total-realized-profit fields, but those figures alone do not establish that the settlement was profitable.
+
+The checked-in settlement-accounting.mjs confirms the narrow code path: when a shareRatio field is present, it accepts only a parsed value equal to exactly 1.0. Thus an explicitly reported zero ratio is rejected before the returned-settlement-versus-investment comparison is evaluated. Separately, non-zero or malformed sharedProfit is already treated as an accounting blocker.
+
+This is an accounting-eligibility false rejection, not evidence that order discovery failed. A completed workflow with a skip decision is not proof of a passed gate.
+
+### Safe intended behavior for a future code change
+
+The proposed narrow rule is:
+
+| Sharing data | Required behavior |
+| --- | --- |
+| Explicit shareRatio=1.0 | Preserve existing accepted behavior. |
+| Explicit shareRatio=0 **and** explicit sharedProfit=0 | Permit the remaining settlement checks to run; do not automatically pass profitability. |
+| shareRatio=0 with missing, malformed, negative, conflicting, or non-zero sharedProfit | Fail closed / unknown. |
+| Non-zero sharedProfit, regardless of a superficially neutral ratio | Fail closed. |
+| Conflicting ratio values across aliases or payload envelopes | Fail closed. |
+| Other unsupported or malformed ratio values | Fail closed. |
+
+The intended change only removes this one false rejection. It must not bypass the remaining requirements:
+
+- Explicitly establish user-funded principal and the correct investment currency.
+- Establish the actual returned settlement amount for the recorded close mode.
+- Reconcile applicable quote/USDT principal fields and conversions.
+- Continue to reject non-zero or ambiguous extra margin/balance, exited or withdrawn profit, bonus fields, and unreconciled investment triggers.
+- Use the existing high-precision comparison; only a strictly greater return passes settlement profitability.
+- Retain stop-loss/liquidation vetoes and the confirmed take-profit rule.
+
+Before implementing, inspect current payload extraction and alias-conflict handling. Add regression tests at both helper and decision levels where appropriate. At minimum cover zero/zero, zero/missing, zero/non-zero, malformed, negative, duplicated/conflicting ratio and shared-profit fields, and unchanged ratio-1.0 behavior. Do not change behavior for an omitted ratio by assumption; make that a separately justified, tested decision if the API contract requires it.
+
+## 4. Closed-order triage lessons
+
+When a run says it cannot verify profitability:
+
+1. Read exact run output and identify selected order ID, pair, close status/reason, and the condition that caused the skip.
+2. Confirm whether a running bot exists. This restarter is restart-only; an already-running bot ends the flow without modifying it.
+3. If no bot is running, verify finished-order list selection, pagination order, and detail response. Do not assume a search/lookup failure occurred just because the profitability check failed.
+4. Compare the close-mode-specific unlock amount with the user's invested principal. Grid profit and total-PnL summaries are diagnostic context, not substitutes for this comparison.
+5. If any inputs conflict or are incomplete, keep the result unknown and identify the exact fields needed. Do not weaken the accounting gate to force a restart.
+
+This separates four different failure classes: discovery failure, detail retrieval failure, accounting ambiguity, and a verified non-profitable result. They require different fixes.
+
+## 5. Workflow safety matrix
+
+| Workflow | Purpose / behavior | Safe for routine verification? |
+| --- | --- | --- |
+| .github/workflows/tests.yml | Syntax checks and local self-tests; no Pionex credentials or trading steps. | **Yes** |
+| .github/workflows/main.yml | Live workflow_dispatch entry point used by the external dispatcher; runs the HV gate and then the restarter against Pionex. | **No** |
+| .github/workflows/pionex-restarter.yml | Manual/reference workflow that also contains Pionex gate and restarter steps. | **No** |
+| Root pionex-restarter.yml | Reference/configuration note, not the workflow executed by Actions. | Not a test workflow |
+
+The external cron is intentionally outside GitHub Actions scheduling in the current configuration. Do not add or change a schedule, or dispatch a live workflow, as part of a routine fix. Check current YAML before relying on this table.
+
+## 6. Durable lessons from prior incidents
+
+- A workflow can exit successfully after an intentional skip. Read the job summary and script output; never equate green CI with a profitable last bot.
+- A selected finished bot can be correct even when the final accounting gate rejects it. Trace each stage independently.
+- Positive grid profit can coexist with negative or otherwise unverified total economics. Require same-currency principal/return reconciliation.
+- Stale positive aggregate PnL must not override explicit stop-loss evidence.
+- A take-profit close is a distinct event reason and may be the intended override even when a summary ROI is negative; keep it subordinate to hard-loss evidence.
+- Pionex settings sent to create endpoints are not necessarily persisted. Use the existing post-create TP/SL verification design; do not claim a protection is active from an acknowledgement alone.
+- Keep value/type pairs together for TP/SL fields. The meaning of -0.51 depends on profit_ratio; see [RESTART_DEFAULTS.md](./RESTART_DEFAULTS.md).
+- Use the exact Pionex UI max_investment response and documented leverage fallback; do not replace it with an estimate or silently trim the user's full investment. See [LEVERAGE_FALLBACK.md](./LEVERAGE_FALLBACK.md).
+
+## 7. Updating this document
+
+Add a learning only when supported by current code, a reproducible test, a workflow run, or a clearly identified user-provided incident record. Include:
+
+- date and affected component;
+- observed symptom and evidence;
+- confirmed root cause, or an explicit hypothesis label;
+- safety invariants that must remain unchanged;
+- regression coverage added or still missing;
+- verification actually performed and what remains unverified.
+
+When a previously open issue is fixed, update its status with the commit or PR and the tests that prove it. Do not silently rewrite an unresolved incident as solved.
