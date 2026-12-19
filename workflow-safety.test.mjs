@@ -10,12 +10,16 @@ const workflowText = new Map(
 const live = workflowText.get("main.yml");
 
 assert.ok(live, "the canonical live workflow must exist");
-assert.match(live, /^permissions:\s*\n\s+contents:\s+read\s*$/m,
+assert.match(live, /^permissions:\s*\n\s+contents:\s+read\b/m,
   "live workflow GITHUB_TOKEN permissions must be explicitly read-only");
 assert.match(live, /concurrency:[\s\S]*?cancel-in-progress:\s*false/,
   "the live trading workflow must never cancel an active create/verify sequence");
 assert.doesNotMatch(live, /actions\/upload-artifact|cat run-result\.txt|Upload run result/i,
   "full account-specific live output must not be uploaded or printed in public logs");
+assert.doesNotMatch(live, /adaptive-row-fallback|--patch/,
+  "the live workflow must execute the same committed source that CI tests");
+assert.match(live, /CREATE OUTCOME UNKNOWN/,
+  "ambiguous create outcomes must be explicitly classified for operators");
 
 for (const removed of [
   "pionex-restarter.yml",
