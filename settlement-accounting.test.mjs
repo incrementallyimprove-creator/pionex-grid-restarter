@@ -216,6 +216,9 @@ assert.equal(r.status, "profit", "existing explicit 1.0 ratio behavior must rema
 r = evaluateSettlement(q({ shareRatio: "1", sharedProfit: "0" }), {});
 assert.equal(r.status, "profit", "explicit 1.0 ratio plus explicit zero sharedProfit remains accepted");
 
+r = evaluateSettlement(q({ shareRatio: 0, sharedProfit: 0 }), {});
+assert.equal(r.status, "profit", "numeric zero sharing fields must be handled the same as string values");
+
 r = evaluateSettlement(q({ shareRatio: "0", share_ratio: "0", sharedProfit: "0", shared_profit: "0" }), {});
 assert.equal(r.status, "profit", "consistent duplicate API aliases must remain acceptable");
 
