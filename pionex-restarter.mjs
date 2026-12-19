@@ -1612,9 +1612,6 @@ function selfTest() {
     leverage: 5,
     quote_investment: "200",
     extra_margin: true,
-    invest_coin: "BTC",
-    investment_from: "USER",
-    cate_type: "FUTURE_GRID_COIN_MARGINED",
   });
   if (
     uiProbeData.quote_investment !== "0" ||
@@ -1625,11 +1622,11 @@ function selfTest() {
     uiProbeData.row !== 75 ||
     uiProbeData.grid_type !== "arithmetic" ||
     uiProbeData.trend !== "long" ||
-    uiProbeData.invest_coin !== "BTC" ||
-    uiProbeData.investment_from !== "USER" ||
-    uiProbeData.cate_type !== "FUTURE_GRID_COIN_MARGINED"
+    "invest_coin" in uiProbeData ||
+    "investment_from" in uiProbeData ||
+    "cate_type" in uiProbeData
   ) {
-    throw new Error("self-test UI range probe must preserve grid/risk settings and force zero/manual investment");
+    throw new Error("self-test UI range probe must preserve quote-grid settings, force zero/manual investment, and omit unsupported funding fields");
   }
 
   const uiDisplayedRange = {
