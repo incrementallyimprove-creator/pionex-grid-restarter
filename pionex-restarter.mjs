@@ -1,5 +1,11 @@
 import { BOT_ORDER_STATUS, fetchBotOrders } from "./pionex-bot-orders.mjs";
 import { decideProfitability, evaluateSettlement } from "./settlement-accounting.mjs";
+import {
+  buildCheckFundingFields,
+  buildCreateFundingFields,
+  getFreeBalanceFromBalances,
+  resolveFuturesGridFunding,
+} from "./futures-grid-funding.mjs";
 
 // Pionex futures-grid restarter — GitHub Actions / Node 22
 //
@@ -1858,32 +1864,8 @@ async function pionex(method, path, query = "", body = "", signed = true) {
 const signedGet = (path, query = "") => pionex("GET", path, query, "", true);
 const publicGet = (path, query = "") => pionex("GET", path, query, "", false);
 const signedPost = (path, bodyObj) => pionex("POST", path, "", JSON.stringify(bodyObj), true);
-function freeQuoteFromBalances(bal, quote) {
-  let free = 0;
-  const roots = [
-    bal?.data?.botAccount?.detail,
-    bal?.botAccount?.detail,
-    bal?.data?.mainAccount?.detail,
-    bal?.mainAccount?.detail,
-    bal?.data?.accounts,
-  ];
-  for (const root of roots) {
-    if (!root) continue;
-    const blocks = Array.isArray(root) ? root : [root];
-    for (const block of blocks) {
-      const list = block?.list || block?.balances || (Array.isArray(block) ? block : null);
-      if (!list) continue;
-      for (const item of list) {
-        if (item?.coin === quote || item?.currency === quote) {
-          // Total balance can include locked funds. Only an explicit free /
-          // available field is spendable capital; never substitute balance.
-          const f = toNum(item.free ?? item.available);
-          if (f != null && f > free) free = f;
-        }
-      }
-    }
-  }
-  return free;
+function freeQuoteFromBalances(bal, currency) {
+  return getFreeBalanceFromBalances(bal, currency);
 }
 
 async function resolveCurrentPrice(base, quote) {
@@ -2185,15 +2167,37 @@ async function run() {
     };
   }
 
-  const bal = await signedGet("/api/v1/wallet/balancesFull");
-  const freeNum = freeQuoteFromBalances(bal, quote);
-  if (!(freeNum > 0)) {
-    return { message: "No balance", pair: `${base}_${quote}`, lastProfit: profit };
-  }
-  if ((quote === "USDT" || quote === "USDC") && freeNum < MIN_QUOTE_INVEST) {
+  // Resolve the original investment input independently from the product's
+  // quote/margin currency. Coin-M ETH/BTC may be funded in USDT; Pionex performs
+  // the supported conversion, so the restarter must use the USDT free balance
+  // and preserve investCoin=USDT while retaining the Coin-M category.
+  const fundingConfig = resolveFuturesGridFunding(d, quote);
+  if (!fundingConfig.valid) {
     return {
-      message: "Free quote below minimum — skip",
+      message: "Template funding currency/category is ambiguous — skip create",
       pair: `${base}_${quote}`,
+      lastBotId: lastBot.buOrderId,
+      lastProfit: profit,
+      fundingConfig,
+    };
+  }
+  const investmentCurrency = fundingConfig.investmentCurrency;
+
+  const bal = await signedGet("/api/v1/wallet/balancesFull");
+  const freeNum = freeQuoteFromBalances(bal, investmentCurrency);
+  if (!(freeNum > 0)) {
+    return {
+      message: "No free balance in template investment currency",
+      pair: `${base}_${quote}`,
+      investmentCurrency,
+      lastProfit: profit,
+    };
+  }
+  if ((investmentCurrency === "USDT" || investmentCurrency === "USDC") && freeNum < MIN_QUOTE_INVEST) {
+    return {
+      message: "Free investment-currency balance below minimum — skip",
+      pair: `${base}_${quote}`,
+      investmentCurrency,
       free: freeNum,
       min: MIN_QUOTE_INVEST,
       lastProfit: profit,
@@ -2212,7 +2216,7 @@ async function run() {
   // Probe at high decimal precision, then let checkParams provide the actual
   // quote_investment spending limit. market.quotePrecision applies to grid prices.
   let investmentPrecision = MAX_QUOTE_INVESTMENT_DECIMALS;
-  let investment = roundInvestment(freeNum, quote, investmentPrecision);
+  let investment = roundInvestment(freeNum, investmentCurrency, investmentPrecision);
   const templateSettings = resolveTemplateSettings(d);
   if (!templateSettings.valid) {
     return {
@@ -2318,7 +2322,14 @@ async function run() {
     },
   }));
 
-  const isCoinMargined = quote !== "USDT" && quote !== "USDC";
+  const isCoinMargined = fundingConfig.isCoinMargined;
+  const fundingFields = {
+    investmentCurrency,
+    investmentCurrencySource: fundingConfig.investmentCurrencySource,
+    productCategory: fundingConfig.category,
+    isCoinMargined,
+  };
+  console.log(JSON.stringify({ restartFundingConfiguration: fundingFields }));
   let leverage = templateLeverage;
 
   const buildCreateBuOrderData = () => {
@@ -2338,13 +2349,8 @@ async function run() {
       lossStopDelay: Number(d.lossStopDelay) || 0,
       ...(profitStopType === "price_limit" ? { profitStopLimitPrice } : {}),
       ...(lossStopType === "price_limit" ? { lossStopLimitPrice } : {}),
+      ...buildCreateFundingFields(fundingConfig),
     };
-    if (isCoinMargined) {
-      buOrderData.extraMargin = "0";
-      buOrderData.investmentFrom = "USER";
-      buOrderData.investCoin = quote;
-      buOrderData.cateType = "FUTURE_GRID_COIN_MARGINED";
-    }
     return buOrderData;
   };
 
@@ -2357,13 +2363,8 @@ async function run() {
       trend,
       leverage,
       quote_investment: String(quoteInvestment),
-      extra_margin: false,
+      ...buildCheckFundingFields(fundingConfig),
     };
-    if (isCoinMargined) {
-      buOrderData.invest_coin = quote;
-      buOrderData.investment_from = "USER";
-      buOrderData.cate_type = "FUTURE_GRID_COIN_MARGINED";
-    }
     return buOrderData;
   };
 
@@ -2607,7 +2608,7 @@ async function run() {
       }));
 
       investmentPrecision = Math.min(investmentPrecision, spendDp);
-      investment = roundInvestment(freeNum, quote, investmentPrecision);
+      investment = roundInvestment(freeNum, investmentCurrency, investmentPrecision);
       requestedInvestment = toNum(investment);
       leverageFallback.requestedInvestment = investment;
       leverageFallback.investmentPrecision = investmentPrecision;
