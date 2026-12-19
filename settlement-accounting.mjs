@@ -196,13 +196,27 @@ export function evaluateSettlement(bot, detail) {
   let invested;
   let baselineCurrency;
   let conversion = "none";
+  let investmentField;
 
   if (closeMode === "TO_QUOTE") {
     baselineCurrency = quote;
     if (investCoin === quote) {
       if (!quoteInvestment) return unknown("quote-denominated quoteInvestment is unavailable");
       invested = quoteInvestment;
+      investmentField = "quoteInvestment";
+      if (quote === "USDT" && usdtInvestment &&
+          compare(quoteInvestment, usdtInvestment) !== 0) {
+        return unknown("quoteInvestment and usdtInvestment disagree for a USDT quote order");
+      }
+      if (quote !== "USDT" && usdtInvestment && openPrice &&
+          compare(usdtInvestment, multiply(quoteInvestment, openPrice)) !== 0) {
+        return unknown("usdtInvestment conflicts with quoteInvestment × openQuotePrice");
+      }
     } else {
+      if (usdtInvestment && quoteInvestment &&
+          compare(usdtInvestment, quoteInvestment) !== 0) {
+        return unknown("quoteInvestment and usdtInvestment disagree for a USDT-funded order");
+      }
       const usdtBase = usdtInvestment || quoteInvestment;
       if (!usdtBase || !openPrice || openPrice.n <= 0n) {
         return unknown("USDT-funded investment cannot be converted to quote without a valid openQuotePrice", {
@@ -212,6 +226,7 @@ export function evaluateSettlement(bot, detail) {
         });
       }
       invested = divide(usdtBase, openPrice);
+      investmentField = usdtInvestment ? "usdtInvestment" : "quoteInvestment";
       conversion = "USDT investment / openQuotePrice";
     }
   } else {
@@ -222,9 +237,12 @@ export function evaluateSettlement(bot, detail) {
       if (quoteInvestment && usdtInvestment && compare(quoteInvestment, usdtInvestment) !== 0) {
         return unknown("quoteInvestment and usdtInvestment disagree for a USDT-funded order");
       }
+      investmentField = usdtInvestment ? "usdtInvestment" : "quoteInvestment";
     } else if (usdtInvestment) {
       invested = usdtInvestment;
-      if (quoteInvestment && openPrice && compare(usdtInvestment, multiply(quoteInvestment, openPrice)) !== 0) {
+      investmentField = "usdtInvestment";
+      if (quoteInvestment && openPrice &&
+          compare(usdtInvestment, multiply(quoteInvestment, openPrice)) !== 0) {
         return unknown("usdtInvestment conflicts with quoteInvestment × openQuotePrice");
       }
     } else {
@@ -235,6 +253,7 @@ export function evaluateSettlement(bot, detail) {
         });
       }
       invested = multiply(quoteInvestment, openPrice);
+      investmentField = "quoteInvestment";
       conversion = "quoteInvestment * openQuotePrice";
     }
   }
@@ -252,7 +271,7 @@ export function evaluateSettlement(bot, detail) {
     returnField: returnHit.field,
     returnAmount: asNumber(returned),
     returnCurrency: baselineCurrency,
-    investmentField: investCoin === "USDT" ? (usdtInvestmentHit.found ? "usdtInvestment" : "quoteInvestment") : (closeMode === "TO_USDT" && usdtInvestmentHit.found ? "usdtInvestment" : "quoteInvestment"),
+    investmentField,
     investedAmount: asNumber(invested),
     investmentCurrency: baselineCurrency,
     profitAmount: asNumber(difference),
@@ -261,7 +280,7 @@ export function evaluateSettlement(bot, detail) {
     sourceFields: {
       closeSellModel: closeModeHit.field,
       return: returnHit.field,
-      investment: (investCoin === "USDT" || closeMode === "TO_USDT") && usdtInvestment
+      investment: investmentField === "usdtInvestment"
         ? usdtInvestmentHit.field
         : quoteInvestmentHit.field,
       openQuotePrice: openPriceHit.found ? openPriceHit.field : null,

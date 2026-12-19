@@ -1430,6 +1430,13 @@ function selfTest() {
       takeProfitWithLiquidationRiskStatus.source !== "force_liquidation") {
     throw new Error("self-test LIQUIDATION riskStatus must veto take-profit override");
   }
+  const riskOnlyDetail = extractFuturesGridOrderData({
+    result: true,
+    data: { status: "finished", buOrderData: { riskStatus: "LIQUIDATION" } },
+  });
+  if (riskOnlyDetail?.riskStatus !== "LIQUIDATION") {
+    throw new Error("self-test riskStatus must survive detail extraction without other fields");
+  }
 
   // Spending precision helpers
   if (roundInvestment("0.14926", "HYPE") !== "0.14") {
@@ -1867,6 +1874,7 @@ function extractFuturesGridOrderData(response) {
     "unlockUsdtAmount", "unlock_usdt_amount", "quoteInvestment", "quote_investment",
     "usdtInvestment", "usdt_investment", "investCoin", "invest_coin",
     "openQuotePrice", "open_quote_price", "investmentFrom", "investment_from",
+    "riskStatus", "risk_status", "liquidationTriggered", "liquidation_triggered",
   ]);
   const settlementPayload = candidates.find((candidate) =>
     candidate && typeof candidate === "object" && !Array.isArray(candidate) &&

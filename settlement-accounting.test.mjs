@@ -26,6 +26,7 @@ r = evaluateSettlement(q({ closeSellModel: "TO_USDT", unlockUsdtAmount: "3.4", u
 assert.equal(r.status, "profit");
 assert.equal(r.investedAmount, 3.2);
 assert.equal(r.conversion, "quoteInvestment * openQuotePrice");
+assert.equal(r.investmentField, "quoteInvestment", "diagnostics must name the baseline actually used when a zero USDT field is ignored");
 r = evaluateSettlement(q({ closeSellModel: "TO_USDT", unlockUsdtAmount: "3.4", usdtInvestment: "0", openQuotePrice: "2000" }), {});
 assert.equal(r.status, "profit", "zero non-applicable USDT field falls back to documented quote conversion");
 assert.equal(r.investedAmount, 3.2);
@@ -148,3 +149,8 @@ r = evaluateSettlement(q({ quoteInvestment: "0.0017" }), {
 assert.equal(r.status, "unknown", "conflicting capital baselines must fail closed");
 r = evaluateSettlement(q({ closeSellModel: "TO_USDT", unlockUsdtAmount: "3.4", usdtInvestment: "3.2", openQuotePrice: "2100" }), {});
 assert.equal(r.status, "unknown", "USDT principal must reconcile with the documented quote conversion");
+
+r = evaluateSettlement(q({ closeSellModel: "TO_QUOTE", quote: "USDT", investCoin: "USDT", quoteInvestment: "3.2", usdtInvestment: "3.1", unlockQuoteAmount: "3.3" }), {});
+assert.equal(r.status, "unknown", "USDT quote investment fields must reconcile");
+r = evaluateSettlement(q({ closeSellModel: "TO_QUOTE", investCoin: "USDT", quoteInvestment: "3.2", usdtInvestment: "3.1", openQuotePrice: "2000", unlockQuoteAmount: "0.0017" }), {});
+assert.equal(r.status, "unknown", "USDT-funded TO_QUOTE baselines must reconcile before conversion");
