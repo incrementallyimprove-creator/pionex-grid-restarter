@@ -34,3 +34,6 @@ jobs:
         run: node pionex-bot-orders.test.mjs
       - name: Settlement accounting regression tests
         run: node settlement-accounting.test.mjs
+
+      - name: Workflow safety policy tests
+        run: node workflow-safety.test.mjs
