@@ -4,6 +4,7 @@ import {
   buildCreateFundingFields,
   convertFundingAmountToQuote,
   getFreeBalanceFromBalances,
+  parseFreshQuoteToUsdtTicker,
   resolveFuturesGridFunding,
 } from "./futures-grid-funding.mjs";
 
@@ -86,6 +87,29 @@ assert.equal(convertFundingAmountToQuote("100", "USDT", "BTC", 0).valid, false,
   "missing conversion rates must fail closed instead of guessing");
 assert.equal(convertFundingAmountToQuote("100", "ETH", "BTC", 100000).valid, false,
   "unsupported input-currency conversions must fail closed");
+
+// Pionex spot tickers must match the requested pair and carry a fresh
+// millisecond timestamp. Missing/stale/mismatched data must not size a bot.
+const now = 1_000_000;
+const goodTicker = parseFreshQuoteToUsdtTicker({
+  result: true,
+  data: { tickers: [{ symbol: "BTC_USDT", close: "100000", time: "950000" }] },
+}, "BTC_USDT", now);
+assert.equal(goodTicker.valid, true);
+assert.equal(goodTicker.price, 100000);
+assert.equal(goodTicker.timestamp, 950000);
+assert.equal(parseFreshQuoteToUsdtTicker({
+  data: { tickers: [{ symbol: "BTC_USDT", close: "100000", time: "700000" }] },
+}, "BTC_USDT", now).valid, false, "stale ticker must fail closed");
+assert.equal(parseFreshQuoteToUsdtTicker({
+  data: { tickers: [{ symbol: "ETH_USDT", close: "2000", time: "950000" }] },
+}, "BTC_USDT", now).valid, false, "a different symbol must fail closed");
+assert.equal(parseFreshQuoteToUsdtTicker({
+  data: { tickers: [{ symbol: "BTC_USDT", close: "100000" }] },
+}, "BTC_USDT", now).valid, false, "a missing ticker timestamp must fail closed");
+assert.equal(parseFreshQuoteToUsdtTicker({
+  data: { tickers: [{ symbol: "BTC_USDT", close: "100000", time: "1006000" }] },
+}, "BTC_USDT", now).valid, false, "a future-dated ticker must fail closed");
 
 // Balance lookup follows funding currency, not market quote/margin currency.
 const balances = {
