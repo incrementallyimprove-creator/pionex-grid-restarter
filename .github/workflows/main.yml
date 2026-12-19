@@ -31,7 +31,7 @@ jobs:
 
       # Fail closed: never talk to Pionex if the profit-filter self-test regresses.
       - name: Self-test
-        run: node pionex-restarter.mjs --self-test && node pionex-bot-orders.test.mjs
+        run: node pionex-restarter.mjs --self-test && node pionex-bot-orders.test.mjs && node settlement-accounting.test.mjs
 
       - name: HV safety gate
         id: hv_gate
