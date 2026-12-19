@@ -145,8 +145,36 @@ export function evaluateSettlement(bot, detail) {
   if (shareRatioHit.conflict) return unknown("profit-sharing ratio conflicts across order payloads");
   if (shareRatioHit.found) {
     const shareRatio = parseDecimal(shareRatioHit.value);
-    if (!shareRatio || compare(shareRatio, { n: 1n, d: 1n }) !== 0) {
-      return unknown("profit-sharing ratio is not explicitly neutral (1.0)", { accountingBlocker: "shareRatio", shareRatio: shareRatioHit.value });
+    if (!shareRatio) {
+      return unknown("profit-sharing ratio is malformed", { accountingBlocker: "shareRatio", shareRatio: shareRatioHit.value });
+    }
+    const ratioIsOne = compare(shareRatio, { n: 1n, d: 1n }) === 0;
+    const ratioIsZero = compare(shareRatio, { n: 0n, d: 1n }) === 0;
+    if (!ratioIsOne && !ratioIsZero) {
+      return unknown("profit-sharing ratio is neither 1.0 nor explicitly zero", { accountingBlocker: "shareRatio", shareRatio: shareRatioHit.value });
+    }
+    if (ratioIsZero) {
+      // A zero ratio is only safe when the closed-order payload independently
+      // confirms that no profit was shared. The general blocker above already
+      // rejects malformed, negative, conflicting, or non-zero sharedProfit;
+      // this additional presence check prevents missing data from being
+      // mistaken for an explicit zero.
+      const sharedProfitHit = findValue(roots, ["sharedProfit", "shared_profit"]);
+      if (!sharedProfitHit.found || sharedProfitHit.conflict) {
+        return unknown("zero profit-sharing ratio requires an explicit zero shared-profit amount", {
+          accountingBlocker: "shareRatio",
+          shareRatio: shareRatioHit.value,
+          sharedProfit: sharedProfitHit.value ?? null,
+        });
+      }
+      const sharedProfit = parseDecimal(sharedProfitHit.value);
+      if (!sharedProfit || sharedProfit.n !== 0n) {
+        return unknown("zero profit-sharing ratio requires an explicit zero shared-profit amount", {
+          accountingBlocker: "shareRatio",
+          shareRatio: shareRatioHit.value,
+          sharedProfit: sharedProfitHit.value ?? null,
+        });
+      }
     }
   }
   const quoteHit = findValue(roots, ["quote", "quoteCoin", "quote_coin"]);
