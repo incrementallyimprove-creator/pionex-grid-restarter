@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {
   buildCheckFundingFields,
   buildCreateFundingFields,
+  convertFundingAmountToQuote,
   getFreeBalanceFromBalances,
   resolveFuturesGridFunding,
 } from "./futures-grid-funding.mjs";
@@ -25,10 +26,7 @@ assert.deepEqual(buildCreateFundingFields(ethBtcUsdt), {
 });
 assert.deepEqual(buildCheckFundingFields(ethBtcUsdt), {
   extra_margin: false,
-  investment_from: "USER",
-  invest_coin: "USDT",
-  cate_type: "FUTURE_GRID_COIN_MARGINED",
-});
+}, "checkParams receives quote-denominated investment, not create-only funding fields");
 
 // Coin-funded ETH/BTC keeps BTC as the input currency and remains Coin-M.
 const ethBtcBtc = resolveFuturesGridFunding({
@@ -70,6 +68,24 @@ assert.equal(resolveFuturesGridFunding({ investCoin: "ETH" }, "BTC").valid, fals
 assert.equal(resolveFuturesGridFunding({ investCoin: "BTC", uiInvestCoin: "USDT" }, "BTC").valid, false);
 assert.equal(resolveFuturesGridFunding({ cateType: "NOT_A_CATEGORY" }, "BTC").valid, false);
 assert.equal(resolveFuturesGridFunding({ cateType: "LEVERAGE_GRID", cate_type: "FUTURE_GRID_COIN_MARGINED" }, "BTC").valid, false);
+
+// checkParams is quote-denominated. Convert the spendable USDT amount to
+// the quote asset for validation/sizing, while create still carries investCoin=USDT.
+const convertedBtc = convertFundingAmountToQuote("100", "USDT", "BTC", "100000");
+assert.equal(convertedBtc.valid, true);
+assert.equal(convertedBtc.quoteInvestment, 0.001);
+assert.equal(convertedBtc.conversion, "USDT funding balance / live quote-to-USDT price");
+const unchangedBtc = convertFundingAmountToQuote("0.001", "BTC", "BTC", 100000);
+assert.equal(unchangedBtc.valid, true);
+assert.equal(unchangedBtc.quoteInvestment, 0.001);
+assert.equal(unchangedBtc.conversion, "none");
+const unchangedUsdt = convertFundingAmountToQuote("100", "USDT", "USDT", null);
+assert.equal(unchangedUsdt.valid, true);
+assert.equal(unchangedUsdt.quoteInvestment, 100);
+assert.equal(convertFundingAmountToQuote("100", "USDT", "BTC", 0).valid, false,
+  "missing conversion rates must fail closed instead of guessing");
+assert.equal(convertFundingAmountToQuote("100", "ETH", "BTC", 100000).valid, false,
+  "unsupported input-currency conversions must fail closed");
 
 // Balance lookup follows funding currency, not market quote/margin currency.
 const balances = {
