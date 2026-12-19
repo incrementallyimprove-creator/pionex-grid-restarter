@@ -14,6 +14,23 @@ function normalizeText(value) {
   return String(value).trim().toUpperCase();
 }
 
+/** Fixed stable-quote minimum applies only when funding and quote units match. */
+export function isBelowStableQuoteMinimum(rawQuote, rawFundingCurrency, rawFreeBalance, rawMinimum) {
+  const quote = normalizeText(rawQuote);
+  const fundingCurrency = normalizeText(rawFundingCurrency);
+  const free = Number(rawFreeBalance);
+  const minimum = Number(rawMinimum);
+  return Boolean(
+    quote &&
+    fundingCurrency === quote &&
+    STABLE_QUOTES.has(quote) &&
+    Number.isFinite(free) &&
+    Number.isFinite(minimum) &&
+    minimum > 0 &&
+    free < minimum
+  );
+}
+
 function readConsistentField(detail, keys, label) {
   const values = keys
     .map((key) => normalizeText(detail?.[key]))
