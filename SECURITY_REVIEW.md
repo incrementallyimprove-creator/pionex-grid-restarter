@@ -38,6 +38,7 @@ Findings were confirmed against current repository code and workflow YAML. Where
 | RT-11 | High | The public LIVE workflow printed the full JSON run output and uploaded detailed run artifacts containing account-specific balances, bot identifiers and settlement/PnL values. | Removed full-output printing and artifact uploads; only a redacted status message remains in logs and summaries. Existing historical public logs/artifacts may remain available until GitHub expires or removes them. |
 | RT-12 | Medium | Main had no explicit token permission declaration, and the remaining Actions were pinned only to mutable major-version tags. | Added least-privilege read-only token permissions, pinned the active Actions to verified full commit SHAs, added weekly Dependabot Actions updates, and added an offline zizmor workflow. |
 | RT-13 | Medium | A separate runtime script modified pionex-restarter.mjs during live execution. CI and the committed source were not guaranteed to be the exact same program. | Removed runtime source patching from live and regression workflows and deleted the patch script. Production now runs the committed source tested by CI. |
+| RT-14 | High | The read-only stop audit printed each running bot ID, market pair and exact persisted TP/SL values to public Actions logs. | Changed the audit to emit aggregate configuration coverage counts only; added a workflow-policy regression assertion against per-bot identifiers, pairs and stop values. |
 
 ## Other controls preserved
 
@@ -62,7 +63,7 @@ The branch updates the tests-only workflow to run:
 - restarter self-tests;
 - bot-order pagination and selection regression tests;
 - settlement accounting regression tests;
-- workflow safety policy tests enforcing read-only workflow permissions, non-cancelling live concurrency, absence of legacy workflows/direct pushes, no public full-output artifact, committed-source parity and immutable 40-character action pins.
+- workflow safety policy tests enforcing read-only workflow permissions, non-cancelling live concurrency, absence of legacy workflows/direct pushes, no public full-output artifact, committed-source parity, immutable 40-character action pins, disabled checkout credential persistence, and aggregate-only stop-audit output.
 
 A separate zizmor workflow runs offline, with its action pinned by SHA and scanner version fixed. It is intended to identify workflow-level risks not covered by the repository's focused policy test.
 
@@ -95,7 +96,7 @@ Removing retries and adding a final running-order check prevents the most direct
 
 ### 4. Public repository visibility and historical exposure
 
-The current LIVE output no longer publishes full settlement/account/account-position detail. This cannot retroactively erase data already written to public Actions logs or artifacts. Review existing artifacts and run logs and make the repository private if account-related output should not be publicly discoverable.
+The current LIVE output no longer publishes full settlement/account/account-position detail, and the stop audit now reports aggregates only. This cannot retroactively erase data already written to public Actions logs/artifacts or the existing public SCHEDULE_RELIABILITY.md history and Git commit history, which contain historical order IDs, pairs and PnL observations. Review existing artifacts and logs, redact historical documentation as appropriate, and make the repository private if account-related history should not be publicly discoverable.
 
 ### 5. Action/runtime supply chain
 
