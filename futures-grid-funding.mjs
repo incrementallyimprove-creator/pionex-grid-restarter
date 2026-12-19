@@ -160,7 +160,7 @@ function parseDecimalRational(value) {
   if (typeof value !== "string" && typeof value !== "number") return null;
   if (typeof value === "number" && !Number.isFinite(value)) return null;
   const raw = String(value).trim();
-  const match = raw.match(/^([+-]?)(\\d*)(?:\\.(\\d*))?(?:[eE]([+-]?\\d+))?$/);
+  const match = raw.match(/^([+-]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/);
   if (!match || (!match[2] && !match[3])) return null;
   const exponent = Number(match[4] || 0);
   if (!Number.isInteger(exponent) || Math.abs(exponent) > 30) return null;
