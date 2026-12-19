@@ -156,41 +156,80 @@ export function buildCheckFundingFields(funding) {
   return { extra_margin: false };
 }
 
+function parseDecimalRational(value) {
+  if (typeof value !== "string" && typeof value !== "number") return null;
+  if (typeof value === "number" && !Number.isFinite(value)) return null;
+  const raw = String(value).trim();
+  const match = raw.match(/^([+-]?)(\\d*)(?:\\.(\\d*))?(?:[eE]([+-]?\\d+))?$/);
+  if (!match || (!match[2] && !match[3])) return null;
+  const exponent = Number(match[4] || 0);
+  if (!Number.isInteger(exponent) || Math.abs(exponent) > 30) return null;
+  const digits = (match[2] || "") + (match[3] || "");
+  if (digits.length > 80) return null;
+  let numerator;
+  try { numerator = BigInt(digits || "0"); } catch { return null; }
+  if (match[1] === "-") numerator = -numerator;
+  const scale = (match[3] || "").length - exponent;
+  if (scale <= 0) return { n: numerator * (10n ** BigInt(-scale)), d: 1n };
+  return { n: numerator, d: 10n ** BigInt(scale) };
+}
+
+function floorRationalToDecimal(numerator, denominator, decimals = 24) {
+  if (numerator <= 0n || denominator <= 0n) return null;
+  const scale = 10n ** BigInt(decimals);
+  const units = (numerator * scale) / denominator;
+  const whole = units / scale;
+  const fraction = (units % scale).toString().padStart(decimals, "0").replace(/0+$/, "");
+  return fraction ? `${whole.toString()}.${fraction}` : whole.toString();
+}
+
 /**
- * Convert an available funding balance into the quote-denominated
- * quoteInvestment required by Futures Grid create/checkParams. This is a
- * numeric sizing calculation only; Pionex still performs the actual funding
+ * Convert an available funding balance into quote-denominated quoteInvestment
+ * using exact rational arithmetic and downward decimal rounding. This is a
+ * sizing calculation only; Pionex still performs the actual funding
  * conversion when create receives investCoin=USDT.
  */
 export function convertFundingAmountToQuote(rawAmount, rawFundingCurrency, rawQuote, rawQuoteToUsdtPrice) {
-  const amount = Number(rawAmount);
+  const amount = parseDecimalRational(rawAmount);
   const fundingCurrency = normalizeText(rawFundingCurrency);
   const quote = normalizeText(rawQuote);
-  if (!Number.isFinite(amount) || amount <= 0 || !fundingCurrency || !quote) {
+  if (!amount || amount.n <= 0n || !fundingCurrency || !quote) {
     return { valid: false, reason: "funding amount or currency is invalid" };
   }
-  if (fundingCurrency === quote) {
-    return { valid: true, quoteInvestment: amount, conversion: "none", quoteToUsdtPrice: null };
+  if (fundingCurrency === quote || (fundingCurrency === "USDT" && quote === "USDT")) {
+    const quoteInvestment = String(rawAmount).trim();
+    return {
+      valid: true,
+      quoteInvestment,
+      quoteInvestmentNumber: Number(quoteInvestment),
+      conversion: "none",
+      quoteToUsdtPrice: fundingCurrency === "USDT" && quote === "USDT" ? 1 : null,
+    };
   }
   if (fundingCurrency !== "USDT") {
     return { valid: false, reason: "only USDT-to-quote funding conversion is supported" };
   }
-  if (quote === "USDT") {
-    return { valid: true, quoteInvestment: amount, conversion: "none", quoteToUsdtPrice: 1 };
-  }
-  const quoteToUsdtPrice = Number(rawQuoteToUsdtPrice);
-  if (!Number.isFinite(quoteToUsdtPrice) || quoteToUsdtPrice <= 0) {
+  const price = parseDecimalRational(rawQuoteToUsdtPrice);
+  if (!price || price.n <= 0n) {
     return { valid: false, reason: "a valid live quote-to-USDT price is required" };
   }
-  const quoteInvestment = amount / quoteToUsdtPrice;
-  if (!Number.isFinite(quoteInvestment) || quoteInvestment <= 0) {
+  // USDT / (USDT per quote asset) = quote asset. Floor the rational result
+  // to 24 decimal places before the restarter applies exchange spending precision.
+  const quoteInvestment = floorRationalToDecimal(
+    amount.n * price.d,
+    amount.d * price.n,
+    24,
+  );
+  const quoteInvestmentNumber = Number(quoteInvestment);
+  if (!quoteInvestment || !Number.isFinite(quoteInvestmentNumber) || quoteInvestmentNumber <= 0) {
     return { valid: false, reason: "converted quote investment is invalid" };
   }
   return {
     valid: true,
     quoteInvestment,
-    conversion: "USDT funding balance / live quote-to-USDT price",
-    quoteToUsdtPrice,
+    quoteInvestmentNumber,
+    conversion: "USDT funding balance / live quote-to-USDT price (exact rational, floored)",
+    quoteToUsdtPrice: Number(rawQuoteToUsdtPrice),
   };
 }
 
