@@ -1,5 +1,8 @@
 name: Pionex grid restarter — CRON (LIVE)
 
+permissions:
+  contents: read
+
 env:
   HV_THRESHOLD: "21"
 
@@ -10,7 +13,8 @@ on:
 
 concurrency:
   group: pionex-grid-restarter
-  cancel-in-progress: true
+  # Never cancel a job that may be between create submission and verification.
+  cancel-in-progress: false
 
 jobs:
   run:
@@ -72,8 +76,10 @@ jobs:
             stdbuf -oL -eL node pionex-restarter.mjs
           } > run-result.txt 2>&1
           EXIT=$?
-          cat run-result.txt
           echo "exitCode=$EXIT" >> run-result.txt
+          # The repository is public. Keep full accounting details on the
+          # ephemeral runner only; emit status text, not balances/PnL/order IDs.
+          grep -E '"message":' run-result.txt | tail -1 || true
           exit $EXIT
 
       - name: Job summary
@@ -126,10 +132,10 @@ jobs:
               fi
 
               echo ""
-              echo "**Key lines from script:**"
+              echo "**Restarter outcome:**"
               echo ""
               echo '```'
-              grep -iE 'BOT CREATED|Already running|not profitable|settlement_return_not_above_invested|settlement|unlockQuoteAmount|unlockUsdtAmount|returnAmount|investedAmount|returnCurrency|profitabilityStatus|skip|checkParams|created|failed|profit|pnlBreakdown|netPnlEvidence|trendPnL|totalTrend|fundingFee|realized|pair|message|githubAccount|githubRepo|exitCode|error|range|row|investment|investmentPrecision|quotePrecision|minimumAtSpendingPrecision|additionalCapitalRequired|precisionOnlyCreateFallback|leverageFallback|selectedLeverage|maxInvestment|templateLeverage|mid off|midErr|adaptiveRowFallback|selectedRow|attemptedRows|restartStopConfiguration|resolvedStops|stopConfigVerification|lossStopType|profitStopType|lossStop|profitStop' run-result.txt | tail -40 || cat run-result.txt
+              grep -E '"message":' run-result.txt | tail -1 | sed -E 's/^[[:space:]]*"message":[[:space:]]*//' || true
               echo '```'
             fi
 
@@ -137,13 +143,6 @@ jobs:
             echo "Full capture is also in the \`run-result-*.txt\` artifact."
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload run result
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: run-result-${{ github.run_id }}
-          path: |
-            run-result.txt
-            hv-gate-result.txt
-          retention-days: 14
-          if-no-files-found: warn
+      # Detailed live run output is intentionally not uploaded as an artifact.
+      # This repository is public and the output contains account-specific
+      # positions, balances, settlement amounts, and bot identifiers.
