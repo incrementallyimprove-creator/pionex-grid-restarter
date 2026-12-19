@@ -154,3 +154,8 @@ r = evaluateSettlement(q({ closeSellModel: "TO_QUOTE", quote: "USDT", investCoin
 assert.equal(r.status, "unknown", "USDT quote investment fields must reconcile");
 r = evaluateSettlement(q({ closeSellModel: "TO_QUOTE", investCoin: "USDT", quoteInvestment: "3.2", usdtInvestment: "3.1", openQuotePrice: "2000", unlockQuoteAmount: "0.0017" }), {});
 assert.equal(r.status, "unknown", "USDT-funded TO_QUOTE baselines must reconcile before conversion");
+
+r = evaluateSettlement(q({ investOutTriggers: [{ reduceNum: 1 }] }), {});
+assert.equal(r.status, "unknown", "investment reductions must be reconciled before settlement is trusted");
+r = evaluateSettlement(q({ bonusFeeRatio: "0.2" }), {});
+assert.equal(r.status, "unknown", "bonus fee ratios must not be silently ignored");

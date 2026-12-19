@@ -118,6 +118,7 @@ export function evaluateSettlement(bot, detail) {
     ["withdrawnProfit", ["profitWithdrawn", "profitWithdrawnU", "profitWithdrawnC", "profitWithdrawnP", "profit_withdrawn"]],
     ["sharedProfit", ["sharedProfit", "shared_profit"]],
     ["bonusRecovery", ["bonusBackUsdt", "bonusBackQuote", "bonusFee", "bonus_back_usdt", "bonus_back_quote", "bonus_fee"]],
+    ["bonusFeeRatio", ["bonusFeeRatio", "bonus_fee_ratio"]],
   ];
   for (const [label, aliases] of blockers) {
     const state = nonZeroOrInvalid(roots, aliases);
@@ -129,11 +130,16 @@ export function evaluateSettlement(bot, detail) {
   if (bonusIdHit.found && String(bonusIdHit.value).trim() !== "") {
     return unknown("bonus identifier is present; settlement may include non-user capital", { accountingBlocker: "bonusId" });
   }
-  const triggersHit = findValue(roots, ["investInTriggers", "invest_in_triggers"]);
-  if (triggersHit.conflict) return unknown("investment triggers conflict across order payloads");
-  if (triggersHit.found &&
-      (Array.isArray(triggersHit.value) ? triggersHit.value.length > 0 : String(triggersHit.value).trim() !== "")) {
-    return unknown("investment triggers are present and their executed capital is not independently reconciled", { accountingBlocker: "investInTriggers" });
+  for (const [label, aliases] of [
+    ["investInTriggers", ["investInTriggers", "invest_in_triggers"]],
+    ["investOutTriggers", ["investOutTriggers", "invest_out_triggers"]],
+  ]) {
+    const triggersHit = findValue(roots, aliases);
+    if (triggersHit.conflict) return unknown(label + " conflict across order payloads");
+    if (triggersHit.found &&
+        (Array.isArray(triggersHit.value) ? triggersHit.value.length > 0 : String(triggersHit.value).trim() !== "")) {
+      return unknown(label + " are present and their executed capital is not independently reconciled", { accountingBlocker: label });
+    }
   }
   const shareRatioHit = findValue(roots, ["shareRatio", "share_ratio"]);
   if (shareRatioHit.conflict) return unknown("profit-sharing ratio conflicts across order payloads");
