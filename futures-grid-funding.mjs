@@ -116,7 +116,7 @@ export function buildCreateFundingFields(funding) {
 /** Fields for POST /futuresGrid/checkParams, with the same denomination. */
 export function buildCheckFundingFields(funding) {
   if (!funding?.valid) throw new Error("Cannot build check fields from invalid funding configuration");
-  const fields = {};
+  const fields = { extra_margin: false };
   if (funding.isCoinMargined) {
     fields.extra_margin = false;
     fields.investment_from = "USER";
