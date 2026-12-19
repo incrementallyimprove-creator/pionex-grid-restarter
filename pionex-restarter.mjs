@@ -1904,23 +1904,28 @@ async function resolveQuoteToUsdtPrice(quote) {
   if (!currency) return { price: null, source: null };
   if (currency === "USDT") return { price: 1, source: "identity:USDT" };
 
-  const symbols = [
-    `${currency}_USDT`,
-    `${currency}_USDT_PERP`,
-    `${currency}USDT`,
-  ];
-  for (const sym of symbols) {
-    try {
-      const tick = await publicGet("/api/v1/market/tickers", `symbol=${encodeURIComponent(sym)}`);
-      const row =
-        tick?.data?.tickers?.[0] ||
-        tick?.tickers?.[0] ||
-        tick?.data?.[0] ||
-        tick?.data;
-      const price = toNum(row?.close ?? row?.last ?? row?.price ?? row?.c);
-      if (price > 0) return { price, source: `ticker:${sym}` };
-    } catch (_) {}
-  }
+  // Use the spot quote/USDT pair, not a perp mark or an old template price.
+  const sym = `${currency}_USDT`;
+  try {
+    const tick = await publicGet("/api/v1/market/tickers", `symbol=${encodeURIComponent(sym)}`);
+    const row =
+      tick?.data?.tickers?.[0] ||
+      tick?.tickers?.[0] ||
+      tick?.data?.[0] ||
+      tick?.data;
+    const returnedSymbol = String(row?.symbol || "").trim().toUpperCase();
+    const price = toNum(row?.close ?? row?.last ?? row?.price ?? row?.c);
+    const tickerTime = Number(row?.time);
+    const now = Date.now();
+    const fresh =
+      Number.isFinite(tickerTime) &&
+      tickerTime > 0 &&
+      tickerTime <= now + 5_000 &&
+      now - tickerTime <= 120_000;
+    if (returnedSymbol === sym && price > 0 && fresh) {
+      return { price, source: `spot-ticker:${sym}`, tickerTime };
+    }
+  } catch (_) {}
   return { price: null, source: null };
 }
 
