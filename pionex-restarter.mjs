@@ -2217,7 +2217,7 @@ async function run() {
       lastProfit: profit,
     };
   }
-  if ((investmentCurrency === "USDT" || investmentCurrency === "USDC") && freeNum < MIN_QUOTE_INVEST) {
+  if ((quote === "USDT" || quote === "USDC") && investmentCurrency === quote && freeNum < MIN_QUOTE_INVEST) {
     return {
       message: "Free investment-currency balance below minimum — skip",
       pair: `${base}_${quote}`,
