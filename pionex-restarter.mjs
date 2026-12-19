@@ -649,6 +649,11 @@ function isTakeProfitClose(bot, d) {
 
 /** Hard-loss close: stop-loss or forced liquidation. Never copy, even if a stale total looks green. */
 function isStopLossClose(bot, d) {
+  const riskStatus = firstNamedDeep(
+    [["data", d], ["bot", bot]],
+    ["riskStatus", "risk_status"],
+  );
+  if (String(riskStatus.raw || "").toUpperCase() === "LIQUIDATION") return true;
   const liquidationTriggered = firstTrueNamedDeep(
     [["data", d], ["bot", bot]],
     ["liquidationTriggered", "liquidation_triggered"],
@@ -1384,6 +1389,14 @@ function selfTest() {
   if (takeProfitWithoutLiquidationFlag.profitabilityPassed !== true) {
     throw new Error("self-test false liquidationTriggered must not block take-profit override");
   }
+  const takeProfitWithLiquidationRiskStatus = extractProfit(
+    {},
+    { reasonBy: "profit_stop", totalProfit: "0.5", riskStatus: "LIQUIDATION" },
+  );
+  if (takeProfitWithLiquidationRiskStatus.profitabilityPassed === true ||
+      takeProfitWithLiquidationRiskStatus.source !== "force_liquidation") {
+    throw new Error("self-test LIQUIDATION riskStatus must veto take-profit override");
+  }
 
   // Spending precision helpers
   if (roundInvestment("0.14926", "HYPE") !== "0.14") {
@@ -1801,6 +1814,7 @@ function actorMeta() {
 }
 
 function extractFuturesGridOrderData(response) {
+  if (!response || typeof response !== "object" || response.result === false) return null;
   const candidates = [
     response?.data?.buOrderData,
     response?.data?.data?.buOrderData,
@@ -2014,7 +2028,11 @@ async function run() {
 
   const extracted = extractProfit(lastBot, d);
   const settlement = evaluateSettlement(lastBot, d);
-  const profit = extracted.profit;
+  const settlementKnown = settlement.status === "profit" || settlement.status === "not_profitable";
+  const profit = settlementKnown ? settlement.profitAmount : extracted.profit;
+  const profitSource = settlementKnown
+    ? `settlement:${settlement.returnField} vs ${settlement.investmentField}`
+    : extracted.source;
 
   const profitabilityDecision = decideProfitability(extracted, settlement);
 
@@ -2028,7 +2046,7 @@ async function run() {
       profitabilityStatus: profitabilityDecision.status,
       profitabilityReason: profitabilityDecision.reason,
       profit,
-      profitSource: extracted.source,
+      profitSource,
       profitDebug: { ...extracted, settlement },
     };
   }
@@ -2597,7 +2615,7 @@ async function run() {
     pair: `${base}_${quote}`,
     lastBotId: lastBot.buOrderId,
     lastProfit: profit,
-    profitSource: extracted.source,
+    profitSource,
     profitabilityStatus: profitabilityDecision.status,
     profitabilityReason: profitabilityDecision.reason,
     profitDebug: { ...extracted, settlement },

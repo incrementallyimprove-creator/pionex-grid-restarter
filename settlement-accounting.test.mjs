@@ -129,3 +129,22 @@ assert.equal(r.status, "profit", "nested Pionex detail payload must be evaluated
 assert.equal(r.returnCurrency, "USDT");
 assert.equal(r.investedAmount, 3.2);
 
+
+r = evaluateSettlement(q({ extraBalance: "0.0001" }), {});
+assert.equal(r.status, "unknown", "extraBalance must not be omitted from committed capital");
+r = evaluateSettlement(q({ profitExited: "0.0001" }), {});
+assert.equal(r.status, "unknown", "exited profit must be reconciled before comparing unlocked proceeds");
+r = evaluateSettlement(q({ bonusId: "bonus-123" }), {});
+assert.equal(r.status, "unknown", "bonus identifiers must block user-capital settlement comparison");
+r = evaluateSettlement(q({ investInTriggers: [{ quoteInvestment: "0.5" }] }), {});
+assert.equal(r.status, "unknown", "investment triggers must be reconciled before settlement is trusted");
+r = evaluateSettlement(q({ unlockQuoteAmount: "0.0017" }), {
+  buOrderData: { unlockQuoteAmount: "0.0016" },
+});
+assert.equal(r.status, "unknown", "conflicting envelope and nested settlement values must fail closed");
+r = evaluateSettlement(q({ quoteInvestment: "0.0017" }), {
+  buOrderData: { quoteInvestment: "0.0016" },
+});
+assert.equal(r.status, "unknown", "conflicting capital baselines must fail closed");
+r = evaluateSettlement(q({ closeSellModel: "TO_USDT", unlockUsdtAmount: "3.4", usdtInvestment: "3.2", openQuotePrice: "2000" }), {});
+assert.equal(r.status, "unknown", "USDT principal must reconcile with the documented quote conversion");

@@ -33,8 +33,15 @@ function compare(a, b) {
 }
 function asNumber(value) { return Number(value.n) / Number(value.d); }
 
+function sameFieldValue(a, b) {
+  const left = parseDecimal(a), right = parseDecimal(b);
+  if (left && right) return compare(left, right) === 0;
+  return String(a) === String(b);
+}
+
 function findValue(roots, aliases) {
   const wanted = new Set(aliases.map((x) => x.toLowerCase()));
+  const hits = [];
   for (const root of roots) {
     if (!root || typeof root !== "object") continue;
     const queue = [{ value: root, depth: 0 }];
@@ -44,20 +51,20 @@ function findValue(roots, aliases) {
       if (!current.value || typeof current.value !== "object" || seen.has(current.value)) continue;
       seen.add(current.value);
       for (const [key, value] of Object.entries(current.value)) {
-        if (wanted.has(key.toLowerCase()) && value != null && value !== "") {
-          return { found: true, value, field: key };
-        }
-        if (value && typeof value === "object" && current.depth < 5) {
-          queue.push({ value, depth: current.depth + 1 });
-        }
+        if (wanted.has(key.toLowerCase()) && value != null && value !== "") hits.push({ value, field: key });
+        if (value && typeof value === "object" && current.depth < 5) queue.push({ value, depth: current.depth + 1 });
       }
     }
   }
-  return { found: false, value: null, field: null };
+  if (!hits.length) return { found: false, value: null, field: null, conflict: false };
+  const first = hits[0];
+  const conflict = hits.some((hit) => !sameFieldValue(first.value, hit.value));
+  return { found: true, value: first.value, field: first.field, conflict,
+    conflictingFields: conflict ? hits.map((hit) => hit.field) : [] };
 }
 
 function normalizedString(hit) {
-  return hit.found ? String(hit.value).trim().toUpperCase() : null;
+  return hit.found && !hit.conflict ? String(hit.value).trim().toUpperCase() : null;
 }
 
 function nonZeroOrInvalid(roots, aliases) {
@@ -66,6 +73,7 @@ function nonZeroOrInvalid(roots, aliases) {
     const hit = findValue(roots, [alias]);
     if (!hit.found) continue;
     present = true;
+    if (hit.conflict) return { present, nonZero: false, invalid: true, field: hit.field };
     const amount = parseDecimal(hit.value);
     if (!amount || amount.n < 0n) return { present, nonZero: false, invalid: true, field: hit.field };
     if (amount.n !== 0n) return { present, nonZero: true, invalid: false, field: hit.field };
@@ -90,12 +98,14 @@ function unknown(reason, diagnostics = {}) {
 export function evaluateSettlement(bot, detail) {
   const roots = [detail, bot];
   const closeModeHit = findValue(roots, ["closeSellModel", "close_sell_model"]);
+  if (closeModeHit.conflict) return unknown("close sell mode conflicts across order payloads");
   const closeMode = normalizedString(closeModeHit);
   if (closeMode !== "TO_QUOTE" && closeMode !== "TO_USDT") {
     return unknown("close sell model is missing or unsupported", { closeSellModel: closeMode });
   }
 
   const investSourceHit = findValue(roots, ["investmentFrom", "investment_from"]);
+  if (investSourceHit.conflict) return unknown("investment source conflicts across order payloads");
   const investmentFrom = normalizedString(investSourceHit);
   if (investmentFrom !== "USER") {
     return unknown("investment source is not explicitly confirmed as user-funded", { investmentFrom });
@@ -103,6 +113,8 @@ export function evaluateSettlement(bot, detail) {
 
   const blockers = [
     ["extraMargin", ["extraMargin", "extra_margin"]],
+    ["extraBalance", ["extraBalance", "extra_balance"]],
+    ["profitExited", ["profitExited", "profit_exited"]],
     ["withdrawnProfit", ["profitWithdrawn", "profitWithdrawnU", "profitWithdrawnC", "profitWithdrawnP", "profit_withdrawn"]],
     ["sharedProfit", ["sharedProfit", "shared_profit"]],
     ["bonusRecovery", ["bonusBackUsdt", "bonusBackQuote", "bonusFee", "bonus_back_usdt", "bonus_back_quote", "bonus_fee"]],
@@ -112,10 +124,31 @@ export function evaluateSettlement(bot, detail) {
     if (state.invalid) return unknown(label + " field is malformed", { accountingBlocker: label, field: state.field });
     if (state.nonZero) return unknown(label + " is non-zero and its netting/currency basis is not safely established", { accountingBlocker: label, field: state.field });
   }
+  const bonusIdHit = findValue(roots, ["bonusId", "bonus_id"]);
+  if (bonusIdHit.conflict) return unknown("bonus identifier conflicts across order payloads");
+  if (bonusIdHit.found && String(bonusIdHit.value).trim() !== "") {
+    return unknown("bonus identifier is present; settlement may include non-user capital", { accountingBlocker: "bonusId" });
+  }
+  const triggersHit = findValue(roots, ["investInTriggers", "invest_in_triggers"]);
+  if (triggersHit.conflict) return unknown("investment triggers conflict across order payloads");
+  if (triggersHit.found &&
+      (Array.isArray(triggersHit.value) ? triggersHit.value.length > 0 : String(triggersHit.value).trim() !== "")) {
+    return unknown("investment triggers are present and their executed capital is not independently reconciled", { accountingBlocker: "investInTriggers" });
+  }
+  const shareRatioHit = findValue(roots, ["shareRatio", "share_ratio"]);
+  if (shareRatioHit.conflict) return unknown("profit-sharing ratio conflicts across order payloads");
+  if (shareRatioHit.found) {
+    const shareRatio = parseDecimal(shareRatioHit.value);
+    if (!shareRatio || compare(shareRatio, { n: 1n, d: 1n }) !== 0) {
+      return unknown("profit-sharing ratio is not explicitly neutral (1.0)", { accountingBlocker: "shareRatio", shareRatio: shareRatioHit.value });
+    }
+  }
   const quoteHit = findValue(roots, ["quote", "quoteCoin", "quote_coin"]);
+  if (quoteHit.conflict) return unknown("order quote currency conflicts across order payloads");
   const quote = quoteHit.found ? String(quoteHit.value).trim().toUpperCase() : null;
   const investCoinHit = findValue(roots, ["investCoin", "invest_coin"]);
   const uiInvestCoinHit = findValue(roots, ["uiInvestCoin", "ui_invest_coin"]);
+  if (investCoinHit.conflict || uiInvestCoinHit.conflict) return unknown("investment currency conflicts across order payloads");
   const investCoin = normalizedString(investCoinHit) || normalizedString(uiInvestCoinHit);
   if (investCoinHit.found && uiInvestCoinHit.found &&
       normalizedString(investCoinHit) !== normalizedString(uiInvestCoinHit)) {
@@ -131,6 +164,7 @@ export function evaluateSettlement(bot, detail) {
     ? ["unlockQuoteAmount", "unlock_quote_amount"]
     : ["unlockUsdtAmount", "unlock_usdt_amount"];
   const returnHit = findValue(roots, returnAliases);
+  if (returnHit.conflict) return unknown("returned settlement amount conflicts across order payloads", { returnField: returnAliases[0] });
   const returned = returnHit.found ? parseDecimal(returnHit.value) : null;
   if (!returned || returned.n < 0n) {
     return unknown("the return amount for the selected close mode is missing or invalid", {
@@ -140,6 +174,7 @@ export function evaluateSettlement(bot, detail) {
 
   const quoteInvestmentHit = findValue(roots, ["quoteInvestment", "quote_investment"]);
   const usdtInvestmentHit = findValue(roots, ["usdtInvestment", "usdt_investment"]);
+  if (quoteInvestmentHit.conflict || usdtInvestmentHit.conflict) return unknown("investment baseline conflicts across order payloads");
   const quoteInvestmentRaw = quoteInvestmentHit.found ? parseDecimal(quoteInvestmentHit.value) : null;
   const usdtInvestmentRaw = usdtInvestmentHit.found ? parseDecimal(usdtInvestmentHit.value) : null;
   if ((quoteInvestmentHit.found && (!quoteInvestmentRaw || quoteInvestmentRaw.n < 0n)) ||
@@ -156,6 +191,7 @@ export function evaluateSettlement(bot, detail) {
   const usdtInvestment = usdtInvestmentRaw?.n > 0n ? usdtInvestmentRaw : null;
 
   const openPriceHit = findValue(roots, ["openQuotePrice", "open_quote_price"]);
+  if (openPriceHit.conflict) return unknown("opening quote conversion price conflicts across order payloads");
   const openPrice = openPriceHit.found ? parseDecimal(openPriceHit.value) : null;
   let invested;
   let baselineCurrency;
@@ -183,8 +219,14 @@ export function evaluateSettlement(bot, detail) {
     if (investCoin === "USDT") {
       invested = usdtInvestment || quoteInvestment;
       if (!invested) return unknown("USDT investment baseline is unavailable");
+      if (quoteInvestment && usdtInvestment && compare(quoteInvestment, usdtInvestment) !== 0) {
+        return unknown("quoteInvestment and usdtInvestment disagree for a USDT-funded order");
+      }
     } else if (usdtInvestment) {
       invested = usdtInvestment;
+      if (quoteInvestment && openPrice && compare(usdtInvestment, multiply(quoteInvestment, openPrice)) !== 0) {
+        return unknown("usdtInvestment conflicts with quoteInvestment × openQuotePrice");
+      }
     } else {
       if (!quoteInvestment || !openPrice || openPrice.n <= 0n) {
         return unknown("quote-funded investment cannot be converted to USDT without a valid openQuotePrice", {

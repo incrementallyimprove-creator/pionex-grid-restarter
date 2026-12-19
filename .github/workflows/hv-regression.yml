@@ -9,6 +9,8 @@ on:
       - "adaptive-row-fallback.mjs"
       - "pionex-bot-orders.mjs"
       - "pionex-bot-orders.test.mjs"
+      - "settlement-accounting.mjs"
+      - "settlement-accounting.test.mjs"
       - ".github/workflows/hv-regression.yml"
   workflow_dispatch:
 
@@ -25,6 +27,8 @@ jobs:
           node-version: "22"
       - name: Bot-order API regression tests
         run: node pionex-bot-orders.test.mjs
+      - name: Settlement accounting regression tests
+        run: node settlement-accounting.test.mjs
       - name: Apply runtime fallback patch and run restarter self-test
         run: |
           node adaptive-row-fallback.mjs --patch
