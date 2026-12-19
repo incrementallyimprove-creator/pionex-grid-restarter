@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { evaluateSettlement } from "./settlement-accounting.mjs";
+import { decideProfitability, evaluateSettlement } from "./settlement-accounting.mjs";
 
 const q = (overrides = {}) => ({
   quote: "ETH", investmentFrom: "USER", investCoin: "ETH",
@@ -59,3 +59,73 @@ r = evaluateSettlement(q({ unlockQuoteAmount: "1e-4", quoteInvestment: "9e-5" })
 assert.equal(r.status, "profit", "scientific notation is supported");
 
 console.log("settlement accounting regression tests ok");
+
+// Exercise the exact production gate hierarchy, not just the arithmetic helper.
+const decision = (extracted, settlement) => decideProfitability(extracted, settlement);
+let gate = decision(
+  { profit: -0.0012, tpClose: true, slClose: false, profitabilityPassed: true },
+  { status: "not_profitable", reason: "negative settlement return" },
+);
+assert.equal(gate.passed, true, "confirmed take-profit must override negative ROI and settlement");
+assert.equal(gate.status, "take_profit_override");
+
+gate = decision(
+  { profit: 0.5, tpClose: true, slClose: true, profitabilityPassed: false, profitabilityReason: "loss_stop" },
+  { status: "profit", reason: "stale positive settlement" },
+);
+assert.equal(gate.passed, false, "stop-loss must veto take-profit and positive settlement");
+assert.equal(gate.status, "hard_loss_veto");
+
+gate = decision(
+  { profit: -0.2, netPnlVerified: true },
+  { status: "profit", reason: "returned settlement exceeds invested" },
+);
+assert.equal(gate.passed, true, "verified settlement must outrank conflicting PnL");
+assert.equal(gate.status, "settlement_return_exceeds_invested");
+
+gate = decision(
+  { profit: 0.2, netPnlVerified: true },
+  { status: "not_profitable", reason: "returned settlement is below invested" },
+);
+assert.equal(gate.passed, false, "verified non-profitable settlement must veto positive PnL");
+assert.equal(gate.status, "settlement_return_not_above_invested");
+
+gate = decision(
+  { profit: 0.2, netPnlVerified: true },
+  { status: "unknown", reason: "extra margin basis is ambiguous" },
+);
+assert.equal(gate.passed, true, "complete positive reconciled PnL is the fallback when settlement is unknown");
+assert.equal(gate.status, "verified_positive_net_pnl");
+
+gate = decision(
+  { profit: 0, netPnlVerified: true },
+  { status: "unknown", reason: "settlement unavailable" },
+);
+assert.equal(gate.passed, false, "break-even fallback is not positive profitability");
+
+gate = decision(
+  { profit: null, netPnlVerified: false, reason: "incomplete PnL" },
+  { status: "unknown", reason: "missing settlement fields" },
+);
+assert.equal(gate.passed, false, "incomplete settlement and PnL evidence must fail closed");
+
+r = evaluateSettlement(
+  { quote: "ETH" },
+  {
+    data: {
+      status: "finished",
+      closeSellModel: "TO_USDT",
+      unlockUsdtAmount: "3.3",
+      buOrderData: {
+        quoteInvestment: "0.0016",
+        investCoin: "ETH",
+        investmentFrom: "USER",
+        openQuotePrice: "2000",
+      },
+    },
+  },
+);
+assert.equal(r.status, "profit", "nested Pionex detail payload must be evaluated");
+assert.equal(r.returnCurrency, "USDT");
+assert.equal(r.investedAmount, 3.2);
+

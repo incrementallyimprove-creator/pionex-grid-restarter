@@ -1,5 +1,5 @@
 import { BOT_ORDER_STATUS, fetchBotOrders } from "./pionex-bot-orders.mjs";
-import { evaluateSettlement } from "./settlement-accounting.mjs";
+import { decideProfitability, evaluateSettlement } from "./settlement-accounting.mjs";
 
 // Pionex futures-grid restarter — GitHub Actions / Node 22
 //
@@ -2016,26 +2016,7 @@ async function run() {
   const settlement = evaluateSettlement(lastBot, d);
   const profit = extracted.profit;
 
-  // Close classification has highest priority: stop-loss/liquidation vetoes
-  // everything, while a confirmed TP close remains a pass even with negative
-  // ROI or settlement figures. For ordinary closes, a complete settlement
-  // comparison outranks the PnL estimate; PnL is a fallback only when the
-  // settlement fields are unavailable or accounting is ambiguous.
-  const hardLossVeto = extracted.profitabilityPassed === false || extracted.slClose === true;
-  const takeProfitOverride = extracted.profitabilityPassed === true && extracted.tpClose === true;
-  const profitabilityDecision = hardLossVeto
-    ? { passed: false, status: "hard_loss_veto", reason: extracted.profitabilityReason || "stop-loss/liquidation" }
-    : takeProfitOverride
-      ? { passed: true, status: "take_profit_override", reason: "take-profit close; no stop-loss/liquidation evidence" }
-      : settlement.status === "profit"
-        ? { passed: true, status: "settlement_return_exceeds_invested", reason: settlement.reason }
-        : settlement.status === "not_profitable"
-          ? { passed: false, status: "settlement_return_not_above_invested", reason: settlement.reason }
-          : extracted.netPnlVerified === true && profit != null && profit > 0
-            ? { passed: true, status: "verified_positive_net_pnl", reason: "positive complete and reconciled net PnL; settlement comparison unavailable" }
-            : extracted.netPnlVerified === true && profit != null
-              ? { passed: false, status: "verified_non_positive_net_pnl", reason: "complete and reconciled net PnL is not positive; settlement comparison unavailable" }
-              : { passed: false, status: "unknown_or_not_profitable", reason: extracted.reason || settlement.reason || "no authoritative profitability evidence" };
+  const profitabilityDecision = decideProfitability(extracted, settlement);
 
   if (!profitabilityDecision.passed) {
     return {
