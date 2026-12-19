@@ -87,10 +87,11 @@ assert.ok(Math.abs(r.profitAmount - 0.0001) < 1e-12);
 
 // Same funding record, but close-to-USDT must compare USDT proceeds with
 // usdtInvestment (not quoteInvestment's BTC-denominated number).
-r = evaluateSettlement(ethBtcUsdtFunded, {
+r = evaluateSettlement({
+  ...ethBtcUsdtFunded,
   closeSellModel: "TO_USDT",
   unlockUsdtAmount: "101.00",
-});
+}, {});
 assert.equal(r.status, "profit", "ETH/BTC Coin-M TO_USDT should compare in USDT");
 assert.equal(r.returnCurrency, "USDT");
 assert.equal(r.investmentField, "usdtInvestment");
