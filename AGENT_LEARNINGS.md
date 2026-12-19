@@ -10,11 +10,9 @@ This is the repository's durable engineering memory for future agents. It record
 | pionex-bot-orders.mjs | Finished/running order retrieval and order-detail / profit extraction helpers. |
 | settlement-accounting.mjs | Pure settlement-return comparison and the profitability decision hierarchy. |
 | hv-gate.mjs | High-volatility safety gate used before the live restarter. |
-| adaptive-row-fallback.mjs | Narrow runtime patch for the documented adaptive-row behavior. Inspect its current scope before modifying it. |
 | *.test.mjs | Standalone regression tests for helper modules. The main restarter also has a --self-test mode. |
 | .github/workflows/tests.yml | Tests-only CI workflow. |
 | .github/workflows/main.yml | LIVE workflow, invoked by the external dispatcher; can reach Pionex and create a bot. |
-| .github/workflows/pionex-restarter.yml | Manual/reference workflow file which also contains live Pionex execution steps. Do not dispatch it for tests. |
 
 Useful focused documentation: [RESTART_DEFAULTS.md](./RESTART_DEFAULTS.md), [LEVERAGE_FALLBACK.md](./LEVERAGE_FALLBACK.md), and [SCHEDULE_RELIABILITY.md](./SCHEDULE_RELIABILITY.md).
 
@@ -105,7 +103,7 @@ This separates four different failure classes: discovery failure, detail retriev
 | .github/workflows/pionex-restarter.yml | Manual/reference workflow that also contains Pionex gate and restarter steps. | **No** |
 | Root pionex-restarter.yml | Reference/configuration note, not the workflow executed by Actions. | Not a test workflow |
 
-The external cron is intentionally outside GitHub Actions scheduling in the current configuration. Do not add or change a schedule, or dispatch a live workflow, as part of a routine fix. Check current YAML before relying on this table.
+The external cron is intentionally outside GitHub Actions scheduling in the current configuration. Do not add or change a schedule, or dispatch a live workflow, as part of a routine fix. The former duplicate manual live workflow and direct-push hotfix workflows have been removed; verify the current workflow directory rather than relying on stale historical filenames.
 
 ## 6. Durable lessons from prior incidents
 
@@ -118,7 +116,26 @@ The external cron is intentionally outside GitHub Actions scheduling in the curr
 - Keep value/type pairs together for TP/SL fields. The meaning of -0.51 depends on profit_ratio; see [RESTART_DEFAULTS.md](./RESTART_DEFAULTS.md).
 - Use the exact Pionex UI max_investment response and documented leverage fallback; do not replace it with an estimate or silently trim the user's full investment. See [LEVERAGE_FALLBACK.md](./LEVERAGE_FALLBACK.md).
 
-## 7. Updating this document
+## 7. Red-team hardening (2026-12-19)
+
+A production-safety review identified and hardened several fail-open or operationally ambiguous paths. The changes are documented in the dedicated `SECURITY_REVIEW.md` report and are subject to CI on the review branch.
+
+Important invariants introduced by that review:
+
+- Fetch the authoritative finished-order detail successfully before evaluating profitability; no list-summary fallback after a detail request failure.
+- Require an actual live ticker before recentering; historical open/close prices from an old bot are not current market data.
+- Use only explicit free/available quote balance, never total balance as a spendable fallback.
+- Require explicit supported grid type, row count, trend, and leverage; do not silently invent a default strategy.
+- Require known futures-grid order type and verified close-time ordering for finished-order selection.
+- Bound Pionex HTTP requests with timeouts.
+- Never automatically retry a non-idempotent create POST when the outcome is ambiguous. Return an explicit unknown outcome and reconcile read-only order state before retrying.
+- Recheck running orders immediately before create; skip if any running bot appears or the list is incomplete.
+- Keep live workflow runs serialized without cancelling active create/verification work, grant the workflow token read-only repository permissions, and do not publish detailed account-specific logs/artifacts.
+- Run the exact committed source in production. Runtime code patching outside the committed/tested source was removed.
+
+The red-team pass did not configure branch protection. The main branch was observed unprotected; branch protection and required status checks remain owner-side work. Also review action SHA pinning and Pionex secret/environment restrictions as described in `SECURITY_REVIEW.md`.
+
+## 8. Updating this document
 
 Add a learning only when supported by current code, a reproducible test, a workflow run, or a clearly identified user-provided incident record. Include:
 
