@@ -4,14 +4,12 @@ import { BOT_ORDER_STATUS, fetchBotOrders } from "./pionex-bot-orders.mjs";
 //
 // Restart-only (no live adjust):
 //   1) any running bot → skip
-//   2) restart only when net profitability is evidenced by:
-//        - positive explicit totalProfit, OR
-//        - positive grid + current-trend PnL, OR
-//        - positive grid + (total-trend PnL + signed funding fee), OR
-//        - positive grid + float PnL, OR
-//        - a take-profit close (fallback only when net PnL is unavailable)
+//   2) restart when either:
+//        - a take-profit close is confirmed and no stop-loss/liquidation
+//          evidence exists (ROI does not override this close classification), OR
+//        - a non-TP close has positive, complete, reconciled net PnL.
 //      Stop-loss / liquidation are hard vetoes. Grid Profit and realized-only
-//      fields alone are insufficient.
+//      fields alone are insufficient for non-TP closes.
 //   3) full free quote balance
 //   4) recenter on live price, copying the template's grid type:
 //        geometric → preserve top/bottom ratio (same % per grid)
@@ -472,6 +470,36 @@ function firstNamedDeep(roots, aliases) {
   return { name: null, n: null, raw: null };
 }
 
+/** Find explicit true flags in nested API response objects. */
+function firstTrueNamedDeep(roots, aliases) {
+  const wanted = new Set(aliases.map((key) => String(key).toLowerCase()));
+  for (const [prefix, root] of roots) {
+    if (!root || typeof root !== "object") continue;
+    const queue = [{ value: root, path: prefix, depth: 0 }];
+    const seen = new Set();
+    let visited = 0;
+    for (let i = 0; i < queue.length && visited < 3000; i++) {
+      const current = queue[i];
+      if (!current.value || typeof current.value !== "object" || seen.has(current.value)) continue;
+      seen.add(current.value);
+      visited++;
+      for (const [key, value] of Object.entries(current.value)) {
+        const path = current.path ? current.path + "." + key : key;
+        if (
+          wanted.has(String(key).toLowerCase()) &&
+          (value === true || value === 1 || String(value).toLowerCase() === "true" || String(value) === "1")
+        ) {
+          return { name: path, raw: value };
+        }
+        if (value && typeof value === "object" && current.depth < 6) {
+          queue.push({ value, path, depth: current.depth + 1 });
+        }
+      }
+    }
+  }
+  return { name: null, raw: null };
+}
+
 /** Half-unit represented by a decimal string's final displayed digit. */
 function decimalHalfUnit(value) {
   const raw = String(value ?? "").trim().toLowerCase();
@@ -619,6 +647,11 @@ function isTakeProfitClose(bot, d) {
 
 /** Hard-loss close: stop-loss or forced liquidation. Never copy, even if a stale total looks green. */
 function isStopLossClose(bot, d) {
+  const liquidationTriggered = firstTrueNamedDeep(
+    [["data", d], ["bot", bot]],
+    ["liquidationTriggered", "liquidation_triggered"],
+  );
+  if (liquidationTriggered.name) return true;
   const reasons = [
     d?.reasonBy,
     d?.reason_by,
@@ -649,11 +682,11 @@ function isStopLossClose(bot, d) {
  *   totalProfit = gridProfit + currentTrendPnL
  *   currentTrendPnL = totalTrendPnL + signed fundingFee
  *
- * Prefer explicit totalProfit, but reconcile it against available components.
- * Manual cancellation is not a profitability signal. Stop-loss and forced
- * liquidation are hard vetoes. Grid Profit and realized-only fields never
- * authorize a restart by themselves. Incomplete or contradictory data fails
- * closed as unknown.
+ * Prefer explicit totalProfit, but reconcile it against available components
+ * for non-take-profit closes. A confirmed take-profit close passes regardless
+ * of reported ROI or PnL completeness, unless stop-loss/liquidation evidence
+ * is also present. Stop-loss and forced liquidation are hard vetoes.
+ * Grid Profit and realized-only fields never authorize non-TP restarts alone.
  */
 function extractProfit(bot, d) {
   const roots = [["data", d], ["bot", bot]];
@@ -705,6 +738,10 @@ function extractProfit(bot, d) {
   const gridPlusFloat =
     grid != null && floatPnL != null ? grid + floatPnL : null;
   const tpClose = isTakeProfitClose(bot, d);
+  const liquidationTriggeredHit = firstTrueNamedDeep(
+    [["data", d], ["bot", bot]],
+    ["liquidationTriggered", "liquidation_triggered"],
+  );
   const slClose = isStopLossClose(bot, d);
   const closeReason = [
     d?.reasonBy, d?.reason_by, d?.closeReason, d?.close_reason,
@@ -736,6 +773,7 @@ function extractProfit(bot, d) {
     totalTrendPnLSource: totalTrendHit.name,
     fundingFeeSource: fundingHit.name,
     realizedOnlySource: realizedHit.name,
+    liquidationTriggeredSource: liquidationTriggeredHit.name,
     pnlBreakdown: {
       totalProfit: total,
       gridProfit: grid,
@@ -752,16 +790,16 @@ function extractProfit(bot, d) {
       trendComponentsReconcile:
         currentTrend != null && trendFromParts != null ? !trendConflict : null,
     },
-    netPnlEvidence: total != null
-      ? "explicit totalProfit"
-      : composed != null
-        ? currentTrend != null
-          ? "gridProfit + currentTrendPnL"
-          : "gridProfit + totalTrendPnL + fundingFee"
-        : gridPlusFloat != null
-          ? "gridProfit + float PnL"
-          : tpClose
-            ? "take-profit close reason"
+    netPnlEvidence: tpClose
+      ? "take-profit close override"
+      : total != null
+        ? "explicit totalProfit"
+        : composed != null
+          ? currentTrend != null
+            ? "gridProfit + currentTrendPnL"
+            : "gridProfit + totalTrendPnL + fundingFee"
+          : gridPlusFloat != null
+            ? "gridProfit + float PnL"
             : "missing",
     tpClose,
     slClose,
@@ -770,16 +808,53 @@ function extractProfit(bot, d) {
   };
 
   if (slClose) {
-    const normalizedReason = String(closeReason || "").toLowerCase();
-    const hardLossSource = normalizedReason.includes("liquidation")
-      ? "force_liquidation"
-      : "loss_stop";
+    const reasonValues = [
+      d?.reasonBy, d?.reason_by, d?.closeReason, d?.close_reason,
+      bot?.reasonBy, bot?.reason_by,
+    ].map((value) => String(value || "").toLowerCase());
+    const liquidationReason = reasonValues.some((value) => value.includes("liquidation"));
+    const hardLossSource =
+      liquidationTriggeredHit.name || liquidationReason
+        ? "force_liquidation"
+        : "loss_stop";
     return {
       profit: 0, source: hardLossSource, grid, trend, currentTrend,
       totalTrend, fundingFee, floatPnL, total, realized, tpClose, slClose,
+      profitabilityPassed: false,
+      profitabilityReason: hardLossSource,
       netPnlVerified: true,
       veto: [{ source: hardLossSource, n: 0 }],
       debug,
+    };
+  }
+
+  // A confirmed take-profit close is itself sufficient restart evidence.
+  // This deliberately precedes PnL conflict checks: ROI can be negative after
+  // conversion/fees or because the displayed PnL fields are stale/ambiguous.
+  // Explicit stop-loss or liquidation evidence above always takes precedence.
+  if (tpClose) {
+    const reportedProfit = total ?? composed ?? gridPlusFloat;
+    const reportedSource = total != null
+      ? totalProfitHit.name
+      : composed != null
+        ? (currentTrend != null
+            ? "composed:grid+currentTrendPnL"
+            : "composed:grid+totalTrendPnL+fundingFee")
+        : gridPlusFloat != null
+          ? "composed:grid+float"
+          : "take-profit-close";
+    return {
+      profit: reportedProfit,
+      source: reportedSource,
+      tpClose,
+      slClose,
+      profitabilityPassed: true,
+      profitabilityReason: "take-profit close; no stop-loss/liquidation evidence",
+      netPnlVerified:
+        reportedProfit != null && !trendConflict && !totalConflict,
+      pnlConflict: trendConflict || totalConflict,
+      grid, trend, currentTrend, totalTrend, fundingFee, floatPnL, total,
+      realized, debug,
     };
   }
 
@@ -821,16 +896,6 @@ function extractProfit(bot, d) {
   if (gridPlusFloat != null) {
     return {
       profit: gridPlusFloat, source: "composed:grid+float",
-      grid, trend, currentTrend, totalTrend, fundingFee, floatPnL, total,
-      realized, tpClose, netPnlVerified: true, debug,
-    };
-  }
-
-  // Take-profit close is a fallback only when complete PnL fields are absent.
-  if (tpClose) {
-    return {
-      profit: grid != null && grid > 0 ? grid : 1,
-      source: grid != null && grid > 0 ? "tp-close:gridProfit" : "tp-close",
       grid, trend, currentTrend, totalTrend, fundingFee, floatPnL, total,
       realized, tpClose, netPnlVerified: true, debug,
     };
@@ -1168,7 +1233,7 @@ function selfTest() {
         reasonBy: "profit_stop",
       },
     ),
-    { profit: 0.00879809, source: "tp-close:gridProfit" },
+    { profit: null, source: "take-profit-close" },
   );
   assertEq(
     "take-profit-close-does-not-override-negative-complete-net-pnl",
@@ -1210,7 +1275,7 @@ function selfTest() {
   assertEq(
     "tp-close-zero-grid-still-wins",
     extractProfit({}, { gridProfit: "0", reasonBy: "profit_stop" }),
-    { profit: 1, source: "tp-close" },
+    { profit: null, source: "take-profit-close" },
   );
   // Incident 5040f804: template ed509f9a closed on SL; stale totalRealizedProfit
   // was +7.938 (capital actually dropped ~12.8 → 5.96, matching SL -51%).
@@ -1243,6 +1308,59 @@ function selfTest() {
     ),
     { profit: 0, source: "force_liquidation" },
   );
+  const negativeRoiTakeProfit = extractProfit(
+    {},
+    {
+      gridProfit: "0.00879809",
+      currentTrendPnL: "-0.01",
+      totalProfit: "-0.00120191",
+      reasonBy: "profit_stop",
+    },
+  );
+  if (negativeRoiTakeProfit.profitabilityPassed !== true) {
+    throw new Error("self-test take-profit close must pass even with negative total ROI/PnL");
+  }
+  const conflictingTakeProfit = extractProfit(
+    {},
+    {
+      gridProfit: "0.8",
+      currentTrendPnL: "0.2",
+      totalProfit: "-0.1",
+      reasonBy: "profit_stop",
+    },
+  );
+  if (conflictingTakeProfit.profitabilityPassed !== true) {
+    throw new Error("self-test take-profit close must pass despite conflicting PnL fields");
+  }
+  const missingPnlTakeProfit = extractProfit({}, { reasonBy: "profit_stop" });
+  if (missingPnlTakeProfit.profitabilityPassed !== true || missingPnlTakeProfit.profit !== null) {
+    throw new Error("self-test take-profit close must pass without fabricating a PnL amount");
+  }
+  const takeProfitWithLiquidationFlag = extractProfit(
+    {},
+    {
+      reasonBy: "profit_stop",
+      totalProfit: "0.5",
+      buOrderData: { liquidationTriggered: true },
+    },
+  );
+  if (
+    takeProfitWithLiquidationFlag.profitabilityPassed === true ||
+    takeProfitWithLiquidationFlag.source !== "force_liquidation"
+  ) {
+    throw new Error("self-test liquidationTriggered must veto even a take-profit reason");
+  }
+  const takeProfitWithoutLiquidationFlag = extractProfit(
+    {},
+    {
+      reasonBy: "profit_stop",
+      totalProfit: "-0.5",
+      buOrderData: { liquidationTriggered: false },
+    },
+  );
+  if (takeProfitWithoutLiquidationFlag.profitabilityPassed !== true) {
+    throw new Error("self-test false liquidationTriggered must not block take-profit override");
+  }
 
   // Spending precision helpers
   if (roundInvestment("0.14926", "HYPE") !== "0.14") {
@@ -1862,16 +1980,18 @@ async function run() {
 
   const extracted = extractProfit(lastBot, d);
   const profit = extracted.profit;
-  if (profit == null) {
+  const profitabilityPassed =
+    extracted.profitabilityPassed === true || (profit != null && profit > 0);
+  if (!profitabilityPassed && profit == null) {
     return {
-      message: "Could not verify net bot PnL — skip restart",
+      message: "Could not verify profitability gate — skip restart",
       pair: `${base}_${quote}`,
       lastBotId: lastBot.buOrderId,
       profitabilityStatus: "unknown",
       profitDebug: extracted,
     };
   }
-  if (!(profit > 0)) {
+  if (!profitabilityPassed) {
     return {
       message: "Last bot was not profitable — skip restart",
       pair: `${base}_${quote}`,
@@ -2447,6 +2567,11 @@ async function run() {
     lastBotId: lastBot.buOrderId,
     lastProfit: profit,
     profitSource: extracted.source,
+    profitabilityStatus: extracted.profitabilityPassed === true
+      ? "take_profit_override"
+      : "verified_positive_net_pnl",
+    profitabilityReason: extracted.profitabilityReason ||
+      "positive reconciled net PnL",
     profitDebug: extracted,
     recentered: true,
     recenterMode: recentered.mode,
