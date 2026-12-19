@@ -146,5 +146,5 @@ r = evaluateSettlement(q({ quoteInvestment: "0.0017" }), {
   buOrderData: { quoteInvestment: "0.0016" },
 });
 assert.equal(r.status, "unknown", "conflicting capital baselines must fail closed");
-r = evaluateSettlement(q({ closeSellModel: "TO_USDT", unlockUsdtAmount: "3.4", usdtInvestment: "3.2", openQuotePrice: "2000" }), {});
+r = evaluateSettlement(q({ closeSellModel: "TO_USDT", unlockUsdtAmount: "3.4", usdtInvestment: "3.2", openQuotePrice: "2100" }), {});
 assert.equal(r.status, "unknown", "USDT principal must reconcile with the documented quote conversion");

@@ -820,8 +820,14 @@ function extractProfit(bot, d) {
       bot?.reasonBy, bot?.reason_by,
     ].map((value) => String(value || "").toLowerCase());
     const liquidationReason = reasonValues.some((value) => value.includes("liquidation"));
+    const riskStatusHit = firstNamedDeep(
+      [["data", d], ["bot", bot]],
+      ["riskStatus", "risk_status"],
+    );
+    const riskStatusLiquidation =
+      String(riskStatusHit.raw || "").toUpperCase() === "LIQUIDATION";
     const hardLossSource =
-      liquidationTriggeredHit.name || liquidationReason
+      liquidationTriggeredHit.name || liquidationReason || riskStatusLiquidation
         ? "force_liquidation"
         : "loss_stop";
     return {
