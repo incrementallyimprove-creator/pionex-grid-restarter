@@ -164,6 +164,14 @@ export function buildCreateFundingFields(funding) {
   return fields;
 }
 
+/** Build the complete futures-grid create buOrderData with safe funding fields. */
+export function buildCreateOrderData(parameters, funding) {
+  if (!parameters || typeof parameters !== "object" || Array.isArray(parameters)) {
+    throw new Error("Futures-grid create parameters must be an object");
+  }
+  return { ...parameters, ...buildCreateFundingFields(funding) };
+}
+
 /** Fields for POST /futuresGrid/checkParams, with the same denomination. */
 export function buildCheckFundingFields(funding) {
   if (!funding?.valid) throw new Error("Cannot build check fields from invalid funding configuration");
@@ -171,6 +179,14 @@ export function buildCheckFundingFields(funding) {
   // quote_investment, but not invest_coin/cate_type/investment_from.
   // quote_investment is always supplied in the market's quote currency.
   return { extra_margin: false };
+}
+
+/** Build the complete checkParams buOrderData using the documented check schema. */
+export function buildCheckOrderData(parameters, funding) {
+  if (!parameters || typeof parameters !== "object" || Array.isArray(parameters)) {
+    throw new Error("Futures-grid check parameters must be an object");
+  }
+  return { ...parameters, ...buildCheckFundingFields(funding) };
 }
 
 function parseDecimalRational(value) {
