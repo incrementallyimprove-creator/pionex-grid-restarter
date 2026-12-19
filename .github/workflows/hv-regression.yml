@@ -6,7 +6,6 @@ on:
     paths:
       - "hv-gate.mjs"
       - "pionex-restarter.mjs"
-      - "adaptive-row-fallback.mjs"
       - "pionex-bot-orders.mjs"
       - "pionex-bot-orders.test.mjs"
       - "settlement-accounting.mjs"
