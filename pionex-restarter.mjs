@@ -2199,7 +2199,7 @@ async function run() {
       lastProfit: profit,
     };
   }
-  const { price: currentPrice, source: priceSource } = await resolveCurrentPrice(base, quote, d);
+  const { price: currentPrice, source: priceSource } = await resolveCurrentPrice(base, quote);
   if (!(currentPrice > 0)) {
     return {
       message: "Could not resolve current price — skip create (refusing uncentered grid)",
