@@ -51,48 +51,39 @@ The current pure decision function in decideProfitability distinguishes hard-los
 
 When editing the hierarchy, update tests that exercise the production decision function, not just the arithmetic helper. Re-read the current implementation because extraction booleans and status fields determine which branch executes.
 
-## 3. Profit-sharing ratio: open false-rejection issue
+## 3. Profit-sharing ratio: resolved false-rejection incident
 
-**Status: open in the checked-in source inspected on 2026-12-19. This document does not claim that the code has been fixed.**
+**Status: fixed on main in commit [4906dadd](https://github.com/incrementallyimprove-creator/pionex-grid-restarter/commit/4906dadd85e7aaaca931c79e7de18bd97721c332) on 2026-12-19.** The regression suite passed before merge, and the natural live dispatcher subsequently created the replacement and confirmed it running.
 
-### Observed failure
+### Observed failure and root cause
 
-A run after the 2026-12-19 SOL/ETH incident selected the correct finished order and then skipped because the sharing-ratio guard required an explicitly neutral ratio. The observed payload was reported as:
+The live restarter repeatedly selected the correct finished SOL/ETH order (bot `42fa97c0-f787-4956-9567-d135851412ff`) but skipped because the accounting guard accepted only `shareRatio=1.0`. The closed-order payload explicitly reported `shareRatio=0` and `sharedProfit=0`. Aggregate net PnL was unavailable, so the settlement-return comparison was the valid evidence path.
 
-- Pair: SOL/ETH
-- Closing reason: user_cancel
-- shareRatio=0
-- sharedProfit=0
-- The order summary also showed positive grid-profit and total-realized-profit fields, but those figures alone do not establish that the settlement was profitable.
+The original guard rejected ratio zero before comparing actual returned funds with invested principal. Order discovery was correct; the issue was an overly restrictive eligibility condition.
 
-The checked-in settlement-accounting.mjs confirms the narrow code path: when a shareRatio field is present, it accepts only a parsed value equal to exactly 1.0. Thus an explicitly reported zero ratio is rejected before the returned-settlement-versus-investment comparison is evaluated. Separately, non-zero or malformed sharedProfit is already treated as an accounting blocker.
+### Implemented rule
 
-This is an accounting-eligibility false rejection, not evidence that order discovery failed. A completed workflow with a skip decision is not proof of a passed gate.
+- Explicit `shareRatio=1.0`: preserve prior behavior, including the prior treatment of an omitted `sharedProfit`.
+- Explicit `shareRatio=0`: continue only when the payload also contains an explicit, parseable `sharedProfit=0`.
+- Missing, malformed, negative, conflicting, or non-zero `sharedProfit`: fail closed.
+- Conflicting, malformed, negative, or other unsupported ratios: fail closed.
+- Passing this guard only enables the ordinary settlement checks. It does not itself declare the bot profitable.
 
-### Safe intended behavior for a future code change
+All other controls remain intact: user-funded investment provenance, quote/USDT currency matching, same-currency return/principal comparison, exact decimal arithmetic, additional-capital and withdrawal blockers, bonus and investment-trigger checks, stop-loss/liquidation vetoes, and the confirmed take-profit hierarchy.
 
-The proposed narrow rule is:
+### Regression coverage and production verification
 
-| Sharing data | Required behavior |
-| --- | --- |
-| Explicit shareRatio=1.0 | Preserve existing accepted behavior. |
-| Explicit shareRatio=0 **and** explicit sharedProfit=0 | Permit the remaining settlement checks to run; do not automatically pass profitability. |
-| shareRatio=0 with missing, malformed, negative, conflicting, or non-zero sharedProfit | Fail closed / unknown. |
-| Non-zero sharedProfit, regardless of a superficially neutral ratio | Fail closed. |
-| Conflicting ratio values across aliases or payload envelopes | Fail closed. |
-| Other unsupported or malformed ratio values | Fail closed. |
+The updated `settlement-accounting.test.mjs` covers explicit zero/zero, zero/missing, zero/non-zero, malformed and negative shared-profit values, conflicting values across payload envelopes, nested aliases, unsupported ratios, existing ratio-one behavior, numeric and string zero representations, break-even settlement, and the hard-loss veto.
 
-The intended change only removes this one false rejection. It must not bypass the remaining requirements:
+- PR: [#1](https://github.com/incrementallyimprove-creator/pionex-grid-restarter/pull/1).
+- Tests-only PR workflow: run [#64](https://github.com/incrementallyimprove-creator/pionex-grid-restarter/actions/runs/50470683257) passed syntax checks, restarter self-tests, bot-order regression tests, and settlement-accounting regression tests.
+- Main commit: `4906dadd85e7aaaca931c79e7de18bd97721c332`.
+- First live run on the fixed commit: [run 50470810948](https://github.com/incrementallyimprove-creator/pionex-grid-restarter/actions/runs/50470810948), 2026-12-19 09:28:20 UTC. The actual `TO_QUOTE` settlement compared `unlockQuoteAmount=0.001683034907 ETH` with `quoteInvestment=0.00168282 ETH`, establishing a positive difference of `0.000000214907 ETH`. The workflow reported `BOT CREATED` and the Pionex create response was accepted.
+- Replacement bot: `e9437577-36b8-4fd6-9e13-4e5aab7a4443`, `SOL.PERP_ETH`. The copied template used 67x leverage, 250 geometric grid rows, TP +1%, and SL −51%; the returned persisted TP/SL fields were verified.
+- Follow-up live run: [run 50470891466](https://github.com/incrementallyimprove-creator/pionex-grid-restarter/actions/runs/50470891466), 2026-12-19 09:29:18 UTC. It found exactly one running futures-grid bot with the new ID and returned `Already running — skip (restart-only mode)`. This confirms the restarter recognized the replacement and did not create a duplicate on the next dispatch.
 
-- Explicitly establish user-funded principal and the correct investment currency.
-- Establish the actual returned settlement amount for the recorded close mode.
-- Reconcile applicable quote/USDT principal fields and conversions.
-- Continue to reject non-zero or ambiguous extra margin/balance, exited or withdrawn profit, bonus fields, and unreconciled investment triggers.
-- Use the existing high-precision comparison; only a strictly greater return passes settlement profitability.
-- Retain stop-loss/liquidation vetoes and the confirmed take-profit rule.
-
-Before implementing, inspect current payload extraction and alias-conflict handling. Add regression tests at both helper and decision levels where appropriate. At minimum cover zero/zero, zero/missing, zero/non-zero, malformed, negative, duplicated/conflicting ratio and shared-profit fields, and unchanged ratio-1.0 behavior. Do not change behavior for an omitted ratio by assumption; make that a separately justified, tested decision if the API contract requires it.
-
+The live workflow was not manually dispatched. The existing external dispatcher naturally invoked the already-configured live workflow after the main-branch change. Never manually dispatch the live workflow for tests.
+ 
 ## 4. Closed-order triage lessons
 
 When a run says it cannot verify profitability:
