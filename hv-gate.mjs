@@ -18,6 +18,8 @@ import { BOT_ORDER_STATUS, fetchBotOrders } from "./pionex-bot-orders.mjs";
 const HV_LENGTH = 60;
 const HV_THRESHOLD = Number(process.env.HV_THRESHOLD || "21");
 const MIN_GAP_MS = 220;
+const API_REQUEST_TIMEOUT_MS = 15_000;
+const MAX_KLINE_AGE_MS = 180_000;
 
 const API_KEY = process.env.PIONEX_API_KEY;
 const API_SECRET = process.env.PIONEX_API_SECRET;
@@ -70,7 +72,12 @@ async function request(method, path, query = "", body = "", signed = true) {
   }
   if (body) headers["Content-Type"] = "application/json";
 
-  const res = await fetch(url, { method, headers, body: body || undefined });
+  const res = await fetch(url, {
+    method,
+    headers,
+    body: body || undefined,
+    signal: AbortSignal.timeout(API_REQUEST_TIMEOUT_MS),
+  });
   const text = await res.text();
   let data;
   try {
@@ -85,6 +92,15 @@ async function request(method, path, query = "", body = "", signed = true) {
     throw err;
   }
   return data;
+}
+
+function timestampMillis(value) {
+  if (value == null || value === "") return null;
+  let numeric = Number(value);
+  if (!Number.isFinite(numeric)) numeric = Date.parse(String(value));
+  if (!Number.isFinite(numeric) || numeric <= 0) return null;
+  // Pionex timestamps are normally milliseconds; accept Unix seconds too.
+  return numeric < 1e12 ? numeric * 1000 : numeric;
 }
 
 function populationStdev(values) {
@@ -181,7 +197,9 @@ async function resolveCanonicalPerpSymbol(lastBot, base, quote) {
 }
 
 async function main() {
-  if (!(HV_THRESHOLD > 0)) throw new Error(`Invalid HV_THRESHOLD=${HV_THRESHOLD}`);
+  if (!Number.isFinite(HV_THRESHOLD) || !(HV_THRESHOLD > 0)) {
+    throw new Error(`Invalid HV_THRESHOLD=${HV_THRESHOLD}`);
+  }
 
   const verifyFinishedOnly = process.argv.includes("--verify-finished");
   if (!verifyFinishedOnly) {
@@ -237,18 +255,31 @@ async function main() {
     return 10;
   }
 
-  const rows = market.data.klines;
+  const rows = market.data.klines.slice(0, HV_LENGTH + 1);
   if (rows.length < HV_LENGTH + 1) {
     console.log(`HV_GATE=BLOCK reason=insufficient_klines symbol=${symbol} rows=${rows.length}`);
     return 10;
   }
 
-  const closes = rows
-    .map((x) => Number(x.close))
-    .filter((x) => Number.isFinite(x) && x > 0);
+  const latest = rows[0];
+  const latestTimestamp = timestampMillis(latest?.time ?? latest?.timestamp);
+  const ageMs = latestTimestamp == null ? null : Date.now() - latestTimestamp;
+  if (latestTimestamp == null || ageMs < -60_000 || ageMs > MAX_KLINE_AGE_MS) {
+    console.log(`HV_GATE=BLOCK reason=stale_or_missing_latest_kline_timestamp symbol=${symbol} latestTimestamp=${latestTimestamp} ageMs=${ageMs}`);
+    return 10;
+  }
 
-  if (closes.length < HV_LENGTH + 1) {
-    console.log(`HV_GATE=BLOCK reason=invalid_closes symbol=${symbol} closes=${closes.length}`);
+  const timestamps = rows.map((row) => timestampMillis(row?.time ?? row?.timestamp));
+  if (timestamps.some((time) => time == null) ||
+      timestamps.some((time, index) => index > 0 &&
+        (timestamps[index - 1] <= time || timestamps[index - 1] - time > 120_000))) {
+    console.log(`HV_GATE=BLOCK reason=invalid_or_gapped_kline_timestamps symbol=${symbol}`);
+    return 10;
+  }
+
+  const closes = rows.map((row) => Number(row?.close));
+  if (closes.some((close) => !Number.isFinite(close) || close <= 0)) {
+    console.log(`HV_GATE=BLOCK reason=invalid_closes symbol=${symbol} closes=${closes.filter((close) => Number.isFinite(close) && close > 0).length}`);
     return 10;
   }
 
@@ -263,7 +294,6 @@ async function main() {
   const sd = populationStdev(recentReturns);
   const hv = 100 * sd * Math.sqrt(365);
 
-  const latest = rows[0];
   const latestClose = Number(latest.close);
   const latestTime = latest.time ?? latest.timestamp ?? null;
 
@@ -274,6 +304,7 @@ async function main() {
   console.log(`threshold=${HV_THRESHOLD}`);
   console.log(`last_close=${latestClose}`);
   console.log(`last_timestamp=${latestTime}`);
+  console.log(`last_timestamp_age_seconds=${(ageMs / 1000).toFixed(1)}`);
   console.log(`gate=${hv < HV_THRESHOLD ? "PASS" : "BLOCK"}`);
   if (hv < HV_THRESHOLD) {
     console.log("HV_GATE=PASS reason=hv_below_threshold");
