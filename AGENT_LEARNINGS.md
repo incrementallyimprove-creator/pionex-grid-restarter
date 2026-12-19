@@ -135,7 +135,7 @@ Important invariants introduced by that review:
 - Keep live workflow runs serialized without cancelling active create/verification work, grant the workflow token read-only repository permissions, and do not publish detailed account-specific logs/artifacts.
 - Run the exact committed source in production. Runtime code patching outside the committed/tested source was removed.
 
-The red-team pass did not configure branch protection. The main branch was observed unprotected; branch protection and required status checks remain owner-side work. Also review action SHA pinning and Pionex secret/environment restrictions as described in `SECURITY_REVIEW.md`.
+The red-team pass did not configure branch protection. The repository rulesets endpoint returned an empty list, while the connected integration was denied access to the legacy branch-protection endpoint; the exact protection state therefore remains unverified and is owner-side work. Also review action SHA pinning and Pionex secret/environment restrictions as described in `SECURITY_REVIEW.md`.
 
 ## 8. Updating this document
 

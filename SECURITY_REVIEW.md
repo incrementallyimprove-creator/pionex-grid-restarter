@@ -71,7 +71,7 @@ A separate zizmor workflow runs offline, with its action pinned by SHA and scann
 
 ### 1. Protect main and require reviews/status checks
 
-The main branch was observed with branch protection disabled. This review cannot configure repository-level protection through the available GitHub interface.
+The repository rulesets API returned an empty list. The legacy branch-protection endpoint returned 403 (the connected GitHub integration is not allowed to read it), so the exact branch-protection state could not be independently confirmed in this review. The branch should be treated as requiring owner-side verification; this review cannot configure repository-level protection through the available GitHub interface.
 
 Recommended settings:
 
