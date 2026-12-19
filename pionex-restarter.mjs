@@ -1045,6 +1045,27 @@ function selfTest() {
     extractProfit({}, wrappedProfitDetail),
     { profit: 0.0000391, source: "data.totalProfit" },
   );
+  // Settlement-only details must survive even when TP/SL fields are absent.
+  const settlementOnlyDetail = extractFuturesGridOrderData({
+    result: true,
+    data: {
+      status: "finished",
+      closeSellModel: "TO_QUOTE",
+      unlockQuoteAmount: "0.00164",
+      buOrderData: {
+        quoteInvestment: "0.0016",
+        investCoin: "ETH",
+        investmentFrom: "USER",
+      },
+    },
+  });
+  if (
+    settlementOnlyDetail?.unlockQuoteAmount !== "0.00164" ||
+    settlementOnlyDetail?.quoteInvestment !== "0.0016" ||
+    settlementOnlyDetail?.investCoin !== "ETH"
+  ) {
+    throw new Error("self-test settlement-only detail must retain unlock and investment fields: " + JSON.stringify(settlementOnlyDetail));
+  }
   assertEq(
     "screenshot-grid-plus-trend-reconciles-to-total",
     extractProfit(
@@ -1816,7 +1837,7 @@ function extractFuturesGridOrderData(response) {
   ].filter((value) =>
     value && typeof value === "object" && !Array.isArray(value)
   );
-  return Object.assign({}, ...roots, settlementPayload || stopConfig);
+  return Object.assign({}, ...roots, settlementPayload, stopConfig);
 }
 
 function stopValueMatches(actualValue, expectedValue) {
