@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import {
   buildCheckFundingFields,
+  buildCheckOrderData,
   buildCreateFundingFields,
+  buildCreateOrderData,
   convertFundingAmountToQuote,
   getFreeBalanceFromBalances,
   isBelowStableQuoteMinimum,
@@ -29,6 +31,42 @@ assert.deepEqual(buildCreateFundingFields(ethBtcUsdt), {
 assert.deepEqual(buildCheckFundingFields(ethBtcUsdt), {
   extra_margin: false,
 }, "checkParams receives quote-denominated investment, not create-only funding fields");
+
+// Complete production request payloads: quoteInvestment stays in BTC,
+// while create separately preserves the USDT funding input and Coin-M category.
+const createPayload = buildCreateOrderData({
+  top: "0.035",
+  bottom: "0.030",
+  row: 60,
+  grid_type: "geometric",
+  trend: "no_trend",
+  leverage: 67,
+  quoteInvestment: "0.001",
+  profitStopType: "profit_ratio",
+  profitStop: "0.0015",
+  lossStopType: "profit_ratio",
+  lossStop: "-0.51",
+}, ethBtcUsdt);
+assert.equal(createPayload.quoteInvestment, "0.001");
+assert.equal(createPayload.investCoin, "USDT");
+assert.equal(createPayload.cateType, "FUTURE_GRID_COIN_MARGINED");
+assert.equal(createPayload.investmentFrom, "USER");
+assert.equal(createPayload.extraMargin, "0");
+
+const checkPayload = buildCheckOrderData({
+  top: "0.035",
+  bottom: "0.030",
+  row: 60,
+  grid_type: "geometric",
+  trend: "no_trend",
+  leverage: 67,
+  quote_investment: "0.001",
+}, ethBtcUsdt);
+assert.equal(checkPayload.quote_investment, "0.001");
+assert.equal(checkPayload.extra_margin, false);
+assert.equal("invest_coin" in checkPayload, false);
+assert.equal("cate_type" in checkPayload, false);
+assert.equal("investment_from" in checkPayload, false);
 
 // Coin-funded ETH/BTC keeps BTC as the input currency and remains Coin-M.
 const ethBtcBtc = resolveFuturesGridFunding({
