@@ -27,12 +27,6 @@ jobs:
         with:
           node-version: "22"
 
-      # Apply the narrow adaptive-row runtime patch. The committed restarter
-      # remains unchanged; 500 is still the first attempt and only the exact
-      # Pionex grid-profit validation error can trigger row reduction.
-      - name: Adaptive row fallback patch
-        run: node adaptive-row-fallback.mjs --patch
-
       # Fail closed: never talk to Pionex if the profit-filter self-test regresses.
       - name: Self-test
         run: node pionex-restarter.mjs --self-test && node pionex-bot-orders.test.mjs && node settlement-accounting.test.mjs
@@ -142,7 +136,7 @@ jobs:
             fi
 
             echo ""
-            echo "Full capture is also in the \`run-result-*.txt\` artifact."
+            echo "Detailed per-account values are intentionally not retained in public workflow artifacts."
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
       # Detailed live run output is intentionally not uploaded as an artifact.
