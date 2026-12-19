@@ -115,7 +115,7 @@ const convertedBtc = convertFundingAmountToQuote("100", "USDT", "BTC", "100000")
 assert.equal(convertedBtc.valid, true);
 assert.equal(convertedBtc.quoteInvestment, "0.001");
 assert.equal(convertedBtc.quoteInvestmentNumber, 0.001);
-assert.equal(convertedBtc.conversion, "USDT funding balance / live quote-to-USDT price");
+assert.equal(convertedBtc.conversion, "USDT funding balance / live quote-to-USDT price (exact rational, floored)");
 const unchangedBtc = convertFundingAmountToQuote("0.001", "BTC", "BTC", 100000);
 assert.equal(unchangedBtc.valid, true);
 assert.equal(unchangedBtc.quoteInvestment, "0.001");
