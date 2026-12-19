@@ -110,16 +110,12 @@ export function parseBotOrderPage(response) {
 }
 
 function ordersNewestFirst(orders) {
-  const times = orders
-    .map((order) => {
-      const closeTime = Number(order?.closeTime);
-      const createTime = Number(order?.createTime);
-      if (Number.isFinite(closeTime) && closeTime > 0) return closeTime;
-      if (Number.isFinite(createTime) && createTime > 0) return createTime;
-      return null;
-    })
-    .filter((time) => time != null);
-  if (times.length < 2) return null;
+  if (!orders.length) return null;
+  // Finished orders must carry an actual close timestamp. Mixing createTime
+  // with closeTime can invert ordering and select the wrong template.
+  const times = orders.map((order) => Number(order?.closeTime));
+  if (times.some((time) => !Number.isFinite(time) || time <= 0)) return null;
+  if (times.length < 2) return true;
   return times.every((time, index) => index === 0 || times[index - 1] >= time);
 }
 
@@ -152,7 +148,10 @@ export async function fetchBotOrders(status, requestFn, options = {}) {
         throw new Error("Malformed Pionex bot-order entry on page " + page);
       }
       const type = order.buOrderType;
-      if (type == null || String(type).toLowerCase() === FUTURES_GRID) orders.push(order);
+      if (type == null || String(type).trim() === "") {
+        throw new Error("Pionex bot-order entry has no buOrderType; refusing to guess that it is a futures-grid bot");
+      }
+      if (String(type).trim().toLowerCase() === FUTURES_GRID) orders.push(order);
     }
 
     if (!parsed.nextPageToken) {
