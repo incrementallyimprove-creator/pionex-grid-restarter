@@ -3,7 +3,7 @@ import { decideProfitability, evaluateSettlement } from "./settlement-accounting
 
 const q = (overrides = {}) => ({
   quote: "ETH", investmentFrom: "USER", investCoin: "ETH",
-  quoteInvestment: "0.0016", extraMargin: "0",
+  quoteInvestment: "0.0016", extraMargin: "0", openQuotePrice: "2000",
   closeSellModel: "TO_QUOTE", unlockQuoteAmount: "0.00164", ...overrides,
 });
 
