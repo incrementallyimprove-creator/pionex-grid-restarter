@@ -1,4 +1,5 @@
 import { BOT_ORDER_STATUS, fetchBotOrders } from "./pionex-bot-orders.mjs";
+import { evaluateSettlement } from "./settlement-accounting.mjs";
 
 // Pionex futures-grid restarter — GitHub Actions / Node 22
 //
@@ -1790,12 +1791,23 @@ function extractFuturesGridOrderData(response) {
     ("lossStop" in candidate || "lossStopType" in candidate ||
      "profitStop" in candidate || "profitStopType" in candidate)
   );
-  if (!stopConfig) return null;
+  // Settlement fields may be present even when the response omits TP/SL
+  // configuration. Preserve those fields instead of discarding the detail.
+  const settlementKeys = new Set([
+    "closeSellModel", "close_sell_model", "unlockQuoteAmount", "unlock_quote_amount",
+    "unlockUsdtAmount", "unlock_usdt_amount", "quoteInvestment", "quote_investment",
+    "usdtInvestment", "usdt_investment", "investCoin", "invest_coin",
+    "openQuotePrice", "open_quote_price", "investmentFrom", "investment_from",
+  ]);
+  const settlementPayload = candidates.find((candidate) =>
+    candidate && typeof candidate === "object" && !Array.isArray(candidate) &&
+    Object.keys(candidate).some((key) => settlementKeys.has(key))
+  );
+  if (!stopConfig && !settlementPayload) return null;
 
-  // Pionex can place PnL/close metadata on the detail envelope while putting
-  // TP/SL fields in data.buOrderData. Returning only that nested object loses
-  // the green PnL shown in the UI and makes the restart gate misclassify wins.
-  // Merge outer-to-inner so the most specific detail and stop fields win.
+  // Pionex can place PnL/settlement metadata on the detail envelope while
+  // putting TP/SL and investment fields in buOrderData. Merge outer-to-inner
+  // so the most specific nested fields win and no settlement evidence is lost.
   const roots = [
     response,
     response?.data,
@@ -1803,7 +1815,7 @@ function extractFuturesGridOrderData(response) {
   ].filter((value) =>
     value && typeof value === "object" && !Array.isArray(value)
   );
-  return Object.assign({}, ...roots, stopConfig);
+  return Object.assign({}, ...roots, settlementPayload || stopConfig);
 }
 
 function stopValueMatches(actualValue, expectedValue) {
@@ -1979,26 +1991,40 @@ async function run() {
   const d = await loadFuturesDetail(lastBot.buOrderId, lastBot.buOrderData || {});
 
   const extracted = extractProfit(lastBot, d);
+  const settlement = evaluateSettlement(lastBot, d);
   const profit = extracted.profit;
-  const profitabilityPassed =
-    extracted.profitabilityPassed === true || (profit != null && profit > 0);
-  if (!profitabilityPassed && profit == null) {
+
+  // Close classification has highest priority: stop-loss/liquidation vetoes
+  // everything, while a confirmed TP close remains a pass even with negative
+  // ROI or settlement figures. For ordinary closes, a complete settlement
+  // comparison outranks the PnL estimate; PnL is a fallback only when the
+  // settlement fields are unavailable or accounting is ambiguous.
+  const hardLossVeto = extracted.profitabilityPassed === false || extracted.slClose === true;
+  const takeProfitOverride = extracted.profitabilityPassed === true && extracted.tpClose === true;
+  const profitabilityDecision = hardLossVeto
+    ? { passed: false, status: "hard_loss_veto", reason: extracted.profitabilityReason || "stop-loss/liquidation" }
+    : takeProfitOverride
+      ? { passed: true, status: "take_profit_override", reason: "take-profit close; no stop-loss/liquidation evidence" }
+      : settlement.status === "profit"
+        ? { passed: true, status: "settlement_return_exceeds_invested", reason: settlement.reason }
+        : settlement.status === "not_profitable"
+          ? { passed: false, status: "settlement_return_not_above_invested", reason: settlement.reason }
+          : extracted.netPnlVerified === true && profit != null && profit > 0
+            ? { passed: true, status: "verified_positive_net_pnl", reason: "positive complete and reconciled net PnL; settlement comparison unavailable" }
+            : { passed: false, status: "unknown_or_not_profitable", reason: extracted.reason || settlement.reason || "no authoritative profitability evidence" };
+
+  if (!profitabilityDecision.passed) {
     return {
-      message: "Could not verify profitability gate — skip restart",
+      message: profitabilityDecision.status === "unknown_or_not_profitable"
+        ? "Could not verify profitability gate — skip restart"
+        : "Last bot was not profitable — skip restart",
       pair: `${base}_${quote}`,
       lastBotId: lastBot.buOrderId,
-      profitabilityStatus: "unknown",
-      profitDebug: extracted,
-    };
-  }
-  if (!profitabilityPassed) {
-    return {
-      message: "Last bot was not profitable — skip restart",
-      pair: `${base}_${quote}`,
-      lastBotId: lastBot.buOrderId,
+      profitabilityStatus: profitabilityDecision.status,
+      profitabilityReason: profitabilityDecision.reason,
       profit,
       profitSource: extracted.source,
-      profitDebug: extracted,
+      profitDebug: { ...extracted, settlement },
     };
   }
 
@@ -2567,12 +2593,9 @@ async function run() {
     lastBotId: lastBot.buOrderId,
     lastProfit: profit,
     profitSource: extracted.source,
-    profitabilityStatus: extracted.profitabilityPassed === true
-      ? "take_profit_override"
-      : "verified_positive_net_pnl",
-    profitabilityReason: extracted.profitabilityReason ||
-      "positive reconciled net PnL",
-    profitDebug: extracted,
+    profitabilityStatus: profitabilityDecision.status,
+    profitabilityReason: profitabilityDecision.reason,
+    profitDebug: { ...extracted, settlement },
     recentered: true,
     recenterMode: recentered.mode,
     currentPrice,
