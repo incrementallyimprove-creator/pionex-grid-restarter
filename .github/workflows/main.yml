@@ -120,15 +120,17 @@ jobs:
               elif grep -qiE 'adaptiveRowFallback.*selectedRow|adaptive row fallback' run-result.txt; then
                 echo "**Result:** Bot used the adaptive row fallback and found an exchange-valid grid density."
               elif grep -qiE 'checkParams failed|BOT_INVALID_ARGUMENT|grid profit per volume' run-result.txt; then
-                echo "**Result:** Tried to recreate but checkParams rejected the params (see key lines below)."
+                echo "**Result:** Pionex parameter validation rejected creation; no bot was submitted."
+              elif grep -qiE 'CREATE OUTCOME UNKNOWN' run-result.txt; then
+                echo "**Result:** Create outcome is ambiguous; no automatic retry was made. Reconcile Pionex running orders before another create attempt."
               elif grep -qiE 'BOT_INTERNAL_ERROR|CREATE FAILED|create failed' run-result.txt; then
-                echo "**Result:** Create/API error (see key lines below)."
+                echo "**Result:** Create/API error; inspect the Pionex order list before retrying."
               elif grep -qiE 'no closed|no finished|no template|nothing to restart' run-result.txt; then
                 echo "**Result:** Nothing to restart (Pionex returned no closed futures-grid bots)."
               elif [ "$(wc -c < run-result.txt)" -lt 80 ]; then
                 echo "**Result:** Script exited almost immediately with little output."
               else
-                echo "**Result:** Run finished; see key lines / full output below."
+                echo "**Result:** Run finished; see the redacted outcome below."
               fi
 
               echo ""
