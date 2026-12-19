@@ -65,7 +65,7 @@ const pages = [
     data: {
       results: [
         { buOrderId: "fg-2", buOrderType: "FUTURES_GRID", closeTime: 200, createTime: 190 },
-        { buOrderId: "fg-3", closeTime: 100, createTime: 90 },
+        { buOrderId: "fg-3", buOrderType: "futures_grid", closeTime: 100, createTime: 90 },
       ],
       nextPageToken: null,
     },
@@ -164,8 +164,8 @@ const unordered = await fetchBotOrders(BOT_ORDER_STATUS.FINISHED, async () => {
     result: true,
     data: {
       results: [
-        { buOrderId: "older", closeTime: 100, createTime: 90 },
-        { buOrderId: "newer", closeTime: 200, createTime: 190 },
+        { buOrderId: "older", buOrderType: "futures_grid", closeTime: 100, createTime: 90 },
+        { buOrderId: "newer", buOrderType: "futures_grid", closeTime: 200, createTime: 190 },
       ],
       nextPageToken: "more-pages",
     },
@@ -176,3 +176,30 @@ assert.equal(unordered.hasMore, true);
 assert.equal(unordered.newestFirst, false);
 
 console.log("pionex bot-order regression tests ok");
+
+
+await assert.rejects(
+  () => fetchBotOrders(BOT_ORDER_STATUS.FINISHED, async () => ({
+    result: true,
+    data: { results: [{ buOrderId: "unknown-type", closeTime: 100 }], nextPageToken: null },
+  })),
+  /no buOrderType; refusing to guess/,
+);
+
+let missingCloseTimeCalls = 0;
+const missingCloseTime = await fetchBotOrders(BOT_ORDER_STATUS.FINISHED, async () => {
+  missingCloseTimeCalls++;
+  return {
+    result: true,
+    data: {
+      results: [
+        { buOrderId: "newest-unknown-close", buOrderType: "futures_grid", createTime: 300 },
+        { buOrderId: "older", buOrderType: "futures_grid", closeTime: 200, createTime: 100 },
+      ],
+      nextPageToken: "more-pages",
+    },
+  };
+});
+assert.equal(missingCloseTimeCalls, 1);
+assert.equal(missingCloseTime.hasMore, true);
+assert.equal(missingCloseTime.newestFirst, null, "missing close timestamps must not be masked by createTime");

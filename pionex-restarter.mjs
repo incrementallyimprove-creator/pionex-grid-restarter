@@ -28,9 +28,11 @@ const MIN_GAP_MS = 220;
 const BOT_NOTE = "API: pionex-grid-restarter (GitHub Actions)";
 const MAX_MID_ERR = 0.02; // 2% - altcoin volatility + formatPrice rounding on dense geometric grids
 const MIN_QUOTE_INVEST = 1; // skip create if free quote below this (USDT/USDC)
-const CREATE_RETRIES = 3;
-const CREATE_RETRY_MS = 800;
 const MIN_FUTURES_GRID_LEVERAGE = 1;
+const API_REQUEST_TIMEOUT_MS = 20_000;
+// Bound leverage-probe work even if a stale or malformed template reports an
+// absurd leverage value. The exchange remains the authority for actual limits.
+const MAX_LEVERAGE_FALLBACK_STEPS = 250;
 const VALID_STOP_TYPES = new Set(["price", "profit_amount", "profit_ratio", "price_limit"]);
 const MAX_INVESTMENT_EPSILON = 1e-12; // Do not hide one small-quote increment (e.g. 0.00000001 BTC).
 const MAX_QUOTE_INVESTMENT_DECIMALS = 8;
@@ -574,11 +576,48 @@ function rangeMid(top, bottom, gridType) {
   return isGeometric(gridType) ? geoMid(top, bottom) : arithMid(top, bottom);
 }
 
-/** Copy template row exactly. Clamp only to the exchange 2..500 hard limits. */
+/** Copy an explicitly reported integer row count; never invent a strategy default. */
 function copyRow(raw) {
-  const n = Math.floor(Number(raw));
-  if (!Number.isFinite(n) || n < ROW_MIN) return 60;
+  const n = Number(raw);
+  if (!Number.isSafeInteger(n) || n < ROW_MIN) return null;
   return Math.min(ROW_MAX, n);
+}
+
+/**
+ * Resolve every strategy-defining template parameter explicitly. Missing or
+ * unknown settings must not silently become 60 rows, 20x, no_trend, or
+ * geometric mode: that would create a different strategy from the template.
+ */
+function resolveTemplateSettings(detail) {
+  const gridType = String(detail?.grid_type ?? detail?.gridType ?? "").trim().toLowerCase();
+  const trend = String(detail?.trend ?? detail?.Trend ?? "").trim().toLowerCase();
+  const rowCount = copyRow(detail?.row);
+  const templateLeverage = Number(detail?.leverage);
+  const errors = [];
+
+  if (gridType !== "geometric" && gridType !== "arithmetic") {
+    errors.push("grid type is missing or unsupported");
+  }
+  if (!["long", "short", "no_trend"].includes(trend)) {
+    errors.push("trend is missing or unsupported");
+  }
+  if (rowCount == null) {
+    errors.push("row count is missing or invalid");
+  }
+  if (!Number.isSafeInteger(templateLeverage) ||
+      templateLeverage < MIN_FUTURES_GRID_LEVERAGE ||
+      templateLeverage > MAX_LEVERAGE_FALLBACK_STEPS) {
+    errors.push("template leverage is missing, invalid, or exceeds the bounded fallback-probe limit");
+  }
+
+  return {
+    valid: errors.length === 0,
+    errors,
+    gridType,
+    trend,
+    rowCount,
+    templateLeverage,
+  };
 }
 
 /**
@@ -1721,11 +1760,49 @@ function selfTest() {
   if (copyRow("350") !== 350) {
     throw new Error(`self-test copyRow "350": got ${copyRow("350")}`);
   }
-  if (copyRow(1) !== 60 || copyRow(null) !== 60) {
-    throw new Error("self-test copyRow fallback to 60 failed");
+  if (copyRow(1) !== null || copyRow(null) !== null || copyRow(2.5) !== null) {
+    throw new Error("self-test missing, invalid, or fractional row counts must fail closed");
   }
   if (copyRow(999) !== 500) {
     throw new Error(`self-test copyRow cap: got ${copyRow(999)}`);
+  }
+
+  const validTemplateSettings = resolveTemplateSettings({
+    grid_type: "geometric", row: 250, trend: "no_trend", leverage: 67,
+  });
+  if (!validTemplateSettings.valid ||
+      validTemplateSettings.gridType !== "geometric" ||
+      validTemplateSettings.rowCount !== 250 ||
+      validTemplateSettings.trend !== "no_trend" ||
+      validTemplateSettings.templateLeverage !== 67) {
+    throw new Error("self-test explicitly reported template strategy settings were not preserved");
+  }
+  for (const invalidTemplate of [
+    { row: 250, trend: "no_trend", leverage: 67 },
+    { grid_type: "geometric", trend: "no_trend", leverage: 67 },
+    { grid_type: "geometric", row: 250, leverage: 67 },
+    { grid_type: "geometric", row: 250, trend: "no_trend" },
+    { grid_type: "unknown", row: 250, trend: "no_trend", leverage: 67 },
+    { grid_type: "geometric", row: 250, trend: "sideways", leverage: 67 },
+    { grid_type: "geometric", row: 250, trend: "no_trend", leverage: 0 },
+    { grid_type: "geometric", row: 250, trend: "no_trend", leverage: 1000000 },
+  ]) {
+    if (resolveTemplateSettings(invalidTemplate).valid) {
+      throw new Error("self-test missing or unsupported template strategy settings must fail closed");
+    }
+  }
+
+  const balanceWithFree = {
+    data: { botAccount: { detail: { list: [{ coin: "USDT", free: "12.5", balance: "100" }] } } },
+  };
+  if (freeQuoteFromBalances(balanceWithFree, "USDT") !== 12.5) {
+    throw new Error("self-test free quote must use the explicit free amount");
+  }
+  const balanceWithoutFree = {
+    data: { botAccount: { detail: { list: [{ coin: "USDT", balance: "100" }] } } },
+  };
+  if (freeQuoteFromBalances(balanceWithoutFree, "USDT") !== 0) {
+    throw new Error("self-test total balance must never be treated as free capital");
   }
 
   console.log("self-test ok");
@@ -1756,7 +1833,12 @@ async function pionex(method, path, query = "", body = "", signed = true) {
     url = query ? `https://api.pionex.com${path}?${query}` : `https://api.pionex.com${path}`;
   }
   if (body) headers["Content-Type"] = "application/json";
-  const res = await fetch(url, { method, headers, body: body || undefined });
+  const res = await fetch(url, {
+    method,
+    headers,
+    body: body || undefined,
+    signal: AbortSignal.timeout(API_REQUEST_TIMEOUT_MS),
+  });
   const text = await res.text();
   let data;
   try {
@@ -1793,7 +1875,9 @@ function freeQuoteFromBalances(bal, quote) {
       if (!list) continue;
       for (const item of list) {
         if (item?.coin === quote || item?.currency === quote) {
-          const f = toNum(item.free ?? item.available ?? item.balance);
+          // Total balance can include locked funds. Only an explicit free /
+          // available field is spendable capital; never substitute balance.
+          const f = toNum(item.free ?? item.available);
           if (f != null && f > free) free = f;
         }
       }
@@ -1802,7 +1886,7 @@ function freeQuoteFromBalances(bal, quote) {
   return free;
 }
 
-async function resolveCurrentPrice(base, quote, d) {
+async function resolveCurrentPrice(base, quote) {
   const bare = String(base).replace(/\.PERP$/i, "");
   const symbols = [
     `${bare}_${quote}_PERP`,
@@ -1812,7 +1896,7 @@ async function resolveCurrentPrice(base, quote, d) {
   ];
   for (const sym of symbols) {
     try {
-      const tick = await publicGet("/api/v1/market/tickers", `symbol=${sym}`);
+      const tick = await publicGet("/api/v1/market/tickers", `symbol=${encodeURIComponent(sym)}`);
       const row =
         tick?.data?.tickers?.[0] ||
         tick?.tickers?.[0] ||
@@ -1822,10 +1906,9 @@ async function resolveCurrentPrice(base, quote, d) {
       if (px > 0) return { price: px, source: `ticker:${sym}` };
     } catch (_) {}
   }
-  const closed = toNum(d.closedPrice ?? d.closePrice ?? d.closed_price);
-  if (closed > 0) return { price: closed, source: "bot.closedPrice" };
-  const open = toNum(d.openPrice ?? d.open_price ?? d.initPrice);
-  if (open > 0) return { price: open, source: "bot.openPrice" };
+  // A prior bot's open/close price is historical, not a current market quote.
+  // If every live ticker symbol fails, skip creation instead of centering a new
+  // grid on stale data (which would make the mid-error guard meaningless).
   return { price: null, source: null };
 }
 
@@ -1987,17 +2070,23 @@ async function verifyCreatedStopConfiguration(buOrderId, expected, maxAttempts =
   };
 }
 
-async function loadFuturesDetail(buOrderId, fallback) {
-  if (!buOrderId) return fallback || {};
-  try {
-    const det = await signedGet(
-      "/api/v1/bot/orders/futuresGrid/order",
-      `buOrderId=${buOrderId}`,
-    );
-    return extractFuturesGridOrderData(det) || fallback || {};
-  } catch (_) {
-    return fallback || {};
+async function loadFuturesDetail(buOrderId) {
+  if (!buOrderId) {
+    throw new Error("Finished order has no buOrderId; refusing to evaluate summary-only profitability");
   }
+  const response = await signedGet(
+    "/api/v1/bot/orders/futuresGrid/order",
+    `buOrderId=${encodeURIComponent(buOrderId)}`,
+  );
+  const detail = extractFuturesGridOrderData(response);
+  if (!detail || typeof detail !== "object" || Array.isArray(detail)) {
+    throw new Error("Authoritative finished-order detail is unavailable; refusing to evaluate summary-only profitability");
+  }
+  const returnedId = detail.buOrderId ?? detail.orderId ?? detail.id;
+  if (returnedId != null && String(returnedId) !== String(buOrderId)) {
+    throw new Error("Finished-order detail ID does not match the selected order; refusing settlement evaluation");
+  }
+  return detail;
 }
 
 function samePair(a, b) {
@@ -2048,10 +2137,14 @@ async function run() {
   const finishedResult = await fetchBotOrders(BOT_ORDER_STATUS.FINISHED, pionex);
   const finished = finishedResult.orders;
   console.log("BOT_ORDERS status=finished pages=" + finishedResult.pages + " futures_grid=" + finished.length + " hasMore=" + finishedResult.hasMore + " newestFirst=" + finishedResult.newestFirst);
-  if (finishedResult.hasMore && finishedResult.newestFirst !== true) {
-    return { message: "Finished-order list is paginated but newest-first order is unverified — skip safely" };
-  }
   if (!finished.length) return { message: "No finished futures-grid bots found (Pionex status=finished)" };
+  if (finishedResult.newestFirst !== true) {
+    return {
+      message: "Finished-order close-time ordering is missing or unverified — skip safely",
+      pages: finishedResult.pages,
+      hasMore: finishedResult.hasMore,
+    };
+  }
 
   const lastBot = finished.sort((a, b) => (b.closeTime || 0) - (a.closeTime || 0))[0];
   const { base, quote } = lastBot;
@@ -2065,7 +2158,7 @@ async function run() {
     };
   }
 
-  const d = await loadFuturesDetail(lastBot.buOrderId, lastBot.buOrderData || {});
+  const d = await loadFuturesDetail(lastBot.buOrderId);
 
   const extracted = extractProfit(lastBot, d);
   const settlement = evaluateSettlement(lastBot, d);
@@ -2106,7 +2199,7 @@ async function run() {
       lastProfit: profit,
     };
   }
-  const { price: currentPrice, source: priceSource } = await resolveCurrentPrice(base, quote, d);
+  const { price: currentPrice, source: priceSource } = await resolveCurrentPrice(base, quote);
   if (!(currentPrice > 0)) {
     return {
       message: "Could not resolve current price — skip create (refusing uncentered grid)",
@@ -2120,9 +2213,23 @@ async function run() {
   // quote_investment spending limit. market.quotePrecision applies to grid prices.
   let investmentPrecision = MAX_QUOTE_INVESTMENT_DECIMALS;
   let investment = roundInvestment(freeNum, quote, investmentPrecision);
-  const gridType = String(d.grid_type || d.gridType || "geometric").toLowerCase();
+  const templateSettings = resolveTemplateSettings(d);
+  if (!templateSettings.valid) {
+    return {
+      message: "Template strategy settings are incomplete or unsupported — skip create",
+      pair: `${base}_${quote}`,
+      lastBotId: lastBot.buOrderId,
+      lastProfit: profit,
+      templateSettings,
+    };
+  }
+  const {
+    gridType,
+    rowCount,
+    trend,
+    templateLeverage,
+  } = templateSettings;
   const templateRow = Number(d.row);
-  const rowCount = copyRow(d.row);
   // Prefer bot top/bottom (already exchange-validated). currentPrice often
   // carries extra float digits from closedPrice and inflates quote precision.
   let decimals = priceDecimals(d.top, d.bottom);
@@ -2212,12 +2319,7 @@ async function run() {
   }));
 
   const isCoinMargined = quote !== "USDT" && quote !== "USDC";
-  const rawTrend = String(d.trend || d.Trend || "no_trend").toLowerCase();
-  const trend =
-    rawTrend === "long" || rawTrend === "short" || rawTrend === "no_trend"
-      ? rawTrend
-      : "no_trend";
-  let leverage = Math.max(1, Math.floor(Number(d.leverage) || 20));
+  let leverage = templateLeverage;
 
   const buildCreateBuOrderData = () => {
     const buOrderData = {
@@ -2621,18 +2723,62 @@ async function run() {
     }
   }
 
+  // Re-check immediately before the non-idempotent create POST. This closes
+  // the time-of-check/time-of-use window while balances, prices and parameters
+  // were being prepared, and also catches a bot started outside this workflow.
+  const finalRunningResult = await fetchBotOrders(BOT_ORDER_STATUS.RUNNING, pionex);
+  if (finalRunningResult.orders.length > 0 || finalRunningResult.hasMore) {
+    return {
+      message: finalRunningResult.orders.length > 0
+        ? "A futures-grid bot appeared during validation — skip create"
+        : "Running-order list is incomplete before create — skip safely",
+      pair: `${base}_${quote}`,
+      runningBotIds: finalRunningResult.orders.map((item) => item.buOrderId).filter(Boolean),
+      lastBotId: lastBot.buOrderId,
+      profitabilityStatus: profitabilityDecision.status,
+      profitabilityReason: profitabilityDecision.reason,
+    };
+  }
+
   const createBody = { base, quote, note: BOT_NOTE, buOrderData: buildCreateBuOrderData() };
-  let raw = null;
-  for (let attempt = 1; attempt <= CREATE_RETRIES; attempt++) {
+  let raw;
+  try {
+    // This endpoint is non-idempotent. Never blindly retry a POST whose
+    // response is transient/ambiguous: Pionex may have accepted it already.
     raw = await signedPost("/api/v1/bot/orders/futuresGrid/create", createBody);
-    const orderTry = raw?.data || raw;
-    const okTry = Boolean(orderTry?.buOrderId) && raw?.result !== false;
-    if (okTry) break;
-    if (attempt < CREATE_RETRIES && isTransientCreateError(raw)) {
-      await sleep(CREATE_RETRY_MS * attempt);
-      continue;
-    }
-    break;
+  } catch (error) {
+    const errorPayload = error?.response?.data || {
+      message: error?.message || String(error),
+      status: error?.status ?? null,
+      outcome: "unknown_after_create_request",
+    };
+    return {
+      message: "CREATE OUTCOME UNKNOWN — request may have reached Pionex; automatic retry intentionally disabled",
+      pair: `${base}_${quote}`,
+      lastBotId: lastBot.buOrderId,
+      lastProfit: profit,
+      profitSource,
+      profitabilityStatus: profitabilityDecision.status,
+      profitabilityReason: profitabilityDecision.reason,
+      leverage,
+      investment,
+      createResult: errorPayload,
+    };
+  }
+
+  if (raw?.result === false && isTransientCreateError(raw)) {
+    return {
+      message: "CREATE OUTCOME UNKNOWN — Pionex returned a transient create error; automatic retry intentionally disabled",
+      pair: `${base}_${quote}`,
+      lastBotId: lastBot.buOrderId,
+      lastProfit: profit,
+      profitSource,
+      profitabilityStatus: profitabilityDecision.status,
+      profitabilityReason: profitabilityDecision.reason,
+      leverage,
+      investment,
+      createResult: raw,
+    };
   }
 
   const order = raw?.data || raw || {};
@@ -2709,6 +2855,7 @@ run()
       out.message === "CREATE FAILED" ||
       String(out.message || "").startsWith("CREATE FAILED") ||
       String(out.message || "").includes("NOT VERIFIED") ||
+      String(out.message || "").includes("CREATE OUTCOME UNKNOWN") ||
       out.message === "Error"
     ) {
       process.exit(1);

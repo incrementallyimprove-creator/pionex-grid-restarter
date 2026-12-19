@@ -1,5 +1,8 @@
 name: Pionex grid restarter — CRON (LIVE)
 
+permissions:
+  contents: read
+
 env:
   HV_THRESHOLD: "21"
 
@@ -10,28 +13,25 @@ on:
 
 concurrency:
   group: pionex-grid-restarter
-  cancel-in-progress: true
+  # Never cancel a job that may be between create submission and verification.
+  cancel-in-progress: false
 
 jobs:
   run:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: "22"
 
-      # Apply the narrow adaptive-row runtime patch. The committed restarter
-      # remains unchanged; 500 is still the first attempt and only the exact
-      # Pionex grid-profit validation error can trigger row reduction.
-      - name: Adaptive row fallback patch
-        run: node adaptive-row-fallback.mjs --patch
-
       # Fail closed: never talk to Pionex if the profit-filter self-test regresses.
       - name: Self-test
-        run: node pionex-restarter.mjs --self-test && node pionex-bot-orders.test.mjs && node settlement-accounting.test.mjs
+        run: node pionex-restarter.mjs --self-test && node pionex-bot-orders.test.mjs && node settlement-accounting.test.mjs && node workflow-safety.test.mjs
 
       - name: HV safety gate
         id: hv_gate
@@ -72,8 +72,10 @@ jobs:
             stdbuf -oL -eL node pionex-restarter.mjs
           } > run-result.txt 2>&1
           EXIT=$?
-          cat run-result.txt
           echo "exitCode=$EXIT" >> run-result.txt
+          # The repository is public. Keep full accounting details on the
+          # ephemeral runner only; emit status text, not balances/PnL/order IDs.
+          grep -E '"message":' run-result.txt | tail -1 || true
           exit $EXIT
 
       - name: Job summary
@@ -111,39 +113,32 @@ jobs:
                 echo "**Result:** Skipped — no investment amount satisfies Pionex's spending precision and minimum within the available balance."
               elif grep -qiE 'mid off price|Recenter mid off' run-result.txt; then
                 echo "**Result:** Skipped — recentered mid still too far from live price (tolerance guard)."
-              elif grep -qiE 'adaptiveRowFallback.*selectedRow|adaptive row fallback' run-result.txt; then
-                echo "**Result:** Bot used the adaptive row fallback and found an exchange-valid grid density."
               elif grep -qiE 'checkParams failed|BOT_INVALID_ARGUMENT|grid profit per volume' run-result.txt; then
-                echo "**Result:** Tried to recreate but checkParams rejected the params (see key lines below)."
+                echo "**Result:** Pionex parameter validation rejected creation; no bot was submitted."
+              elif grep -qiE 'CREATE OUTCOME UNKNOWN' run-result.txt; then
+                echo "**Result:** Create outcome is ambiguous; no automatic retry was made. Reconcile Pionex running orders before another create attempt."
               elif grep -qiE 'BOT_INTERNAL_ERROR|CREATE FAILED|create failed' run-result.txt; then
-                echo "**Result:** Create/API error (see key lines below)."
+                echo "**Result:** Create/API error; inspect the Pionex order list before retrying."
               elif grep -qiE 'no closed|no finished|no template|nothing to restart' run-result.txt; then
                 echo "**Result:** Nothing to restart (Pionex returned no closed futures-grid bots)."
               elif [ "$(wc -c < run-result.txt)" -lt 80 ]; then
                 echo "**Result:** Script exited almost immediately with little output."
               else
-                echo "**Result:** Run finished; see key lines / full output below."
+                echo "**Result:** Run finished; see the redacted outcome below."
               fi
 
               echo ""
-              echo "**Key lines from script:**"
+              echo "**Restarter outcome:**"
               echo ""
               echo '```'
-              grep -iE 'BOT CREATED|Already running|not profitable|settlement_return_not_above_invested|settlement|unlockQuoteAmount|unlockUsdtAmount|returnAmount|investedAmount|returnCurrency|profitabilityStatus|skip|checkParams|created|failed|profit|pnlBreakdown|netPnlEvidence|trendPnL|totalTrend|fundingFee|realized|pair|message|githubAccount|githubRepo|exitCode|error|range|row|investment|investmentPrecision|quotePrecision|minimumAtSpendingPrecision|additionalCapitalRequired|precisionOnlyCreateFallback|leverageFallback|selectedLeverage|maxInvestment|templateLeverage|mid off|midErr|adaptiveRowFallback|selectedRow|attemptedRows|restartStopConfiguration|resolvedStops|stopConfigVerification|lossStopType|profitStopType|lossStop|profitStop' run-result.txt | tail -40 || cat run-result.txt
+              grep -E '"message":' run-result.txt | tail -1 | sed -E 's/^[[:space:]]*"message":[[:space:]]*//' || true
               echo '```'
             fi
 
             echo ""
-            echo "Full capture is also in the \`run-result-*.txt\` artifact."
+            echo "Detailed per-account values are intentionally not retained in public workflow artifacts."
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload run result
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: run-result-${{ github.run_id }}
-          path: |
-            run-result.txt
-            hv-gate-result.txt
-          retention-days: 14
-          if-no-files-found: warn
+      # Detailed live run output is intentionally not uploaded as an artifact.
+      # This repository is public and the output contains account-specific
+      # positions, balances, settlement amounts, and bot identifiers.
