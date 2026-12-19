@@ -34,6 +34,10 @@ assert.equal(r.investedAmount, 0.0016);
 r = evaluateSettlement(q({ investmentFrom: "FUTURE_GRID_BONUS" }), {});
 assert.equal(r.status, "unknown");
 assert.match(r.reason, /not confirmed as user-funded/);
+r = evaluateSettlement(q({ profitWithdrawn: "0", profitWithdrawnU: "0.00001" }), {});
+assert.equal(r.status, "unknown", "user-only withdrawn profit must not be hidden by a zero aggregate field");
+r = evaluateSettlement(q({ closeSellModel: "TO_QUOTE", investCoin: "USDT", quoteInvestment: "3.2", openQuotePrice: "0" }), {});
+assert.equal(r.status, "unknown", "zero conversion price is invalid");
 for (const field of ["extraMargin", "profitWithdrawn", "profitWithdrawnU", "sharedProfit", "bonusFee", "bonusBackQuote"]) {
   r = evaluateSettlement(q({ [field]: "0.0001" }), {});
   assert.equal(r.status, "unknown", field + " must fail closed when non-zero");
