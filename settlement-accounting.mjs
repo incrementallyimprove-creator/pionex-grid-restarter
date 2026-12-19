@@ -219,7 +219,9 @@ export function evaluateSettlement(bot, detail) {
     sourceFields: {
       closeSellModel: closeModeHit.field,
       return: returnHit.field,
-      investment: investCoin === "USDT" && usdtInvestmentHit.found ? usdtInvestmentHit.field : quoteInvestmentHit.field,
+      investment: (investCoin === "USDT" || closeMode === "TO_USDT") && usdtInvestment
+        ? usdtInvestmentHit.field
+        : quoteInvestmentHit.field,
       openQuotePrice: openPriceHit.found ? openPriceHit.field : null,
     },
   };
