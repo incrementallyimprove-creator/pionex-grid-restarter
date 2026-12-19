@@ -61,4 +61,14 @@ assert.ok(securityWorkflow.includes("online-audits: false"),
 assert.ok(securityWorkflow.includes("version: v1.31.1"),
   "the zizmor binary version must be explicit, not latest");
 
+for (const [name, content] of workflowText) {
+  const lines = content.split("\n");
+  for (let index = 0; index < lines.length; index += 1) {
+    if (!lines[index].trim().startsWith("uses: actions/checkout@")) continue;
+    const stepBlock = lines.slice(index + 1, index + 6).join("\n");
+    assert.ok(stepBlock.includes("persist-credentials: false"),
+      `every checkout step in ${name} must disable credential persistence`);
+  }
+}
+
 console.log("workflow safety policy tests ok");
