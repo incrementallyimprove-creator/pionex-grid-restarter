@@ -91,8 +91,8 @@ function unknown(reason, diagnostics = {}) {
  *
  * Pionex documents openQuotePrice as the average quote-to-USDT investment
  * price. It is used only when an explicit currency conversion is required.
- * We deliberately fail closed for extra margin, withdrawn profit, profit
- * sharing, and bonus funding because the public schema does not fully specify
+ * We deliberately fail closed for extra margin, withdrawn profit, ambiguous
+ * profit sharing, and bonus funding because the public schema does not fully specify
  * their currency/netting relationship to the unlock amount.
  */
 export function evaluateSettlement(bot, detail) {
