@@ -140,14 +140,20 @@ export function evaluateSettlement(bot, detail) {
 
   const quoteInvestmentHit = findValue(roots, ["quoteInvestment", "quote_investment"]);
   const usdtInvestmentHit = findValue(roots, ["usdtInvestment", "usdt_investment"]);
-  const quoteInvestment = quoteInvestmentHit.found ? parseDecimal(quoteInvestmentHit.value) : null;
-  const usdtInvestment = usdtInvestmentHit.found ? parseDecimal(usdtInvestmentHit.value) : null;
-  if ((quoteInvestmentHit.found && (!quoteInvestment || quoteInvestment.n <= 0n)) ||
-      (usdtInvestmentHit.found && (!usdtInvestment || usdtInvestment.n <= 0n))) {
-    return unknown("investment baseline contains a malformed or non-positive amount", {
+  const quoteInvestmentRaw = quoteInvestmentHit.found ? parseDecimal(quoteInvestmentHit.value) : null;
+  const usdtInvestmentRaw = usdtInvestmentHit.found ? parseDecimal(usdtInvestmentHit.value) : null;
+  if ((quoteInvestmentHit.found && (!quoteInvestmentRaw || quoteInvestmentRaw.n < 0n)) ||
+      (usdtInvestmentHit.found && (!usdtInvestmentRaw || usdtInvestmentRaw.n < 0n))) {
+    return unknown("investment baseline contains a malformed or negative amount", {
       quoteInvestment: quoteInvestmentHit.value ?? null, usdtInvestment: usdtInvestmentHit.value ?? null,
     });
   }
+  // Zero can mean that the non-applicable currency field was returned but not
+  // populated. Treat it as unavailable and use the explicit currency-matched
+  // field or documented conversion instead of rejecting an otherwise valid
+  // baseline.
+  const quoteInvestment = quoteInvestmentRaw?.n > 0n ? quoteInvestmentRaw : null;
+  const usdtInvestment = usdtInvestmentRaw?.n > 0n ? usdtInvestmentRaw : null;
 
   const openPriceHit = findValue(roots, ["openQuotePrice", "open_quote_price"]);
   const openPrice = openPriceHit.found ? parseDecimal(openPriceHit.value) : null;
