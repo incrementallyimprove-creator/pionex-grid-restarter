@@ -112,14 +112,6 @@ export function evaluateSettlement(bot, detail) {
     if (state.invalid) return unknown(label + " field is malformed", { accountingBlocker: label, field: state.field });
     if (state.nonZero) return unknown(label + " is non-zero and its netting/currency basis is not safely established", { accountingBlocker: label, field: state.field });
   }
-  const shareRatioHit = findValue(roots, ["shareRatio", "share_ratio"]);
-  if (shareRatioHit.found) {
-    const shareRatio = parseDecimal(shareRatioHit.value);
-    if (!shareRatio || compare(shareRatio, { n: 1n, d: 1n }) !== 0) {
-      return unknown("profit-sharing ratio is not explicitly neutral (1.0)", { accountingBlocker: "shareRatio", shareRatio: shareRatioHit.value });
-    }
-  }
-
   const quoteHit = findValue(roots, ["quote", "quoteCoin", "quote_coin"]);
   const quote = quoteHit.found ? String(quoteHit.value).trim().toUpperCase() : null;
   const investCoinHit = findValue(roots, ["investCoin", "invest_coin"]);
