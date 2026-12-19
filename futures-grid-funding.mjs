@@ -26,6 +26,40 @@ function readConsistentField(detail, keys, label) {
 }
 
 /**
+ * Parse a public Pionex 24h ticker as a conversion reference only when the
+ * returned symbol matches and its documented millisecond timestamp is fresh.
+ */
+export function parseFreshQuoteToUsdtTicker(response, expectedSymbol, nowMs = Date.now(), maxAgeMs = 120_000) {
+  const expected = normalizeText(expectedSymbol);
+  const row =
+    response?.data?.tickers?.[0] ||
+    response?.tickers?.[0] ||
+    response?.data?.[0] ||
+    response?.data;
+  const returnedSymbol = normalizeText(row?.symbol);
+  const price = Number(row?.close ?? row?.last ?? row?.price ?? row?.c);
+  const timestamp = Number(row?.time);
+  if (!expected || returnedSymbol !== expected) {
+    return { valid: false, reason: "ticker symbol is missing or does not match", symbol: returnedSymbol };
+  }
+  if (!Number.isFinite(price) || price <= 0) {
+    return { valid: false, reason: "ticker price is missing or invalid", symbol: returnedSymbol };
+  }
+  if (
+    !Number.isFinite(timestamp) ||
+    timestamp <= 0 ||
+    !Number.isFinite(nowMs) ||
+    !Number.isFinite(maxAgeMs) ||
+    maxAgeMs <= 0 ||
+    timestamp > nowMs + 5_000 ||
+    nowMs - timestamp > maxAgeMs
+  ) {
+    return { valid: false, reason: "ticker timestamp is missing, future-dated, or stale", symbol: returnedSymbol, timestamp };
+  }
+  return { valid: true, price, symbol: returnedSymbol, timestamp };
+}
+
+/**
  * Determine the actual futures-grid category separately from the currency
  * supplied to fund it. cateType is authoritative when present; older order
  * details without it retain the market-quote fallback used by the restarter.
