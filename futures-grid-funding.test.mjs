@@ -54,7 +54,7 @@ assert.equal(usdtMarket.valid, true);
 assert.equal(usdtMarket.isCoinMargined, false);
 assert.equal(usdtMarket.investmentCurrency, "USDT");
 assert.deepEqual(buildCreateFundingFields(usdtMarket), {});
-assert.deepEqual(buildCheckFundingFields(usdtMarket), {});
+assert.deepEqual(buildCheckFundingFields(usdtMarket), { extra_margin: false });
 
 // An explicit Coin-M cateType is authoritative even when the quote is stable,
 // which avoids classifying the product solely from its funding currency.
