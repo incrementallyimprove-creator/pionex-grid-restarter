@@ -13,7 +13,7 @@ This repository automates a real Pionex futures-grid restarter. Treat every chan
 
 ## Operational safety — mandatory
 
-- **Never dispatch a live trading workflow for testing or verification.** Do not call workflow_dispatch for .github/workflows/main.yml or .github/workflows/pionex-restarter.yml; either can reach Pionex and create a bot.
+- **Never dispatch a live trading workflow for testing or verification.** Do not call workflow_dispatch for .github/workflows/main.yml; it reaches Pionex and can create a bot. The duplicate manual live workflow has been removed.
 - The routine tests-only workflow is .github/workflows/tests.yml. It runs syntax checks and local self-tests; use it for CI verification. Its manual dispatch is the safe workflow dispatch in this repository.
 - The external cron-job.org dispatcher owns live-run timing. Do not add, remove, or change schedules, dispatch frequency, concurrency, or external-dispatch assumptions unless the user explicitly authorizes that scope.
 - Do not use Pionex credentials, call trading endpoints, create/adjust/cancel bots, or modify existing bots to validate a code change.
@@ -41,7 +41,7 @@ This repository automates a real Pionex futures-grid restarter. Treat every chan
 
 ## Repository conventions
 
-- The project uses Node.js ES modules and standalone node:assert/strict test scripts; follow the existing pattern unless the repository has since changed.
+- The project uses Node.js ES modules and standalone node:assert/strict test scripts; follow the existing pattern unless the repository has since changed. There is no runtime source-patching step: the exact committed source must be the source run in production.
 - There is no root README or package manifest in the current layout. Use this file as the agent entry point and keep domain-specific explanations in focused Markdown documents rather than inventing a package script.
 - Keep agent knowledge in [AGENT_LEARNINGS.md](./AGENT_LEARNINGS.md). Record durable, verified lessons and explicitly label unresolved hypotheses/open issues.
 - Avoid unnecessary human handoffs. Inspect the available repository permissions, connector capabilities, and safe automation paths before declaring a task blocked; never bypass the live-trading safety boundary to avoid a handoff.
