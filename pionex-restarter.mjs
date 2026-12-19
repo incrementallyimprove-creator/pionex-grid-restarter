@@ -5,6 +5,7 @@ import {
   buildCreateFundingFields,
   convertFundingAmountToQuote,
   getFreeBalanceFromBalances,
+  isBelowStableQuoteMinimum,
   parseFreshQuoteToUsdtTicker,
   resolveFuturesGridFunding,
 } from "./futures-grid-funding.mjs";
@@ -2217,7 +2218,7 @@ async function run() {
       lastProfit: profit,
     };
   }
-  if ((quote === "USDT" || quote === "USDC") && investmentCurrency === quote && freeNum < MIN_QUOTE_INVEST) {
+  if (isBelowStableQuoteMinimum(quote, investmentCurrency, freeNum, MIN_QUOTE_INVEST)) {
     return {
       message: "Free investment-currency balance below minimum — skip",
       pair: `${base}_${quote}`,
