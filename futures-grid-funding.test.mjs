@@ -1,0 +1,92 @@
+import assert from "node:assert/strict";
+import {
+  buildCheckFundingFields,
+  buildCreateFundingFields,
+  getFreeBalanceFromBalances,
+  resolveFuturesGridFunding,
+} from "./futures-grid-funding.mjs";
+
+// Exact use case: ETH/BTC is Coin-M, but the user's investment input is USDT.
+const ethBtcUsdt = resolveFuturesGridFunding({
+  cateType: "FUTURE_GRID_COIN_MARGINED",
+  investCoin: "USDT",
+  uiInvestCoin: "USDT",
+}, "BTC");
+assert.equal(ethBtcUsdt.valid, true);
+assert.equal(ethBtcUsdt.isCoinMargined, true);
+assert.equal(ethBtcUsdt.quote, "BTC");
+assert.equal(ethBtcUsdt.investmentCurrency, "USDT");
+assert.equal(ethBtcUsdt.investmentCurrencySource, "investCoin");
+assert.deepEqual(buildCreateFundingFields(ethBtcUsdt), {
+  extraMargin: "0",
+  investmentFrom: "USER",
+  investCoin: "USDT",
+  cateType: "FUTURE_GRID_COIN_MARGINED",
+});
+assert.deepEqual(buildCheckFundingFields(ethBtcUsdt), {
+  extra_margin: false,
+  investment_from: "USER",
+  invest_coin: "USDT",
+  cate_type: "FUTURE_GRID_COIN_MARGINED",
+});
+
+// Coin-funded ETH/BTC keeps BTC as the input currency and remains Coin-M.
+const ethBtcBtc = resolveFuturesGridFunding({
+  cate_type: "FUTURE_GRID_COIN_MARGINED",
+  invest_coin: "BTC",
+}, "BTC");
+assert.equal(ethBtcBtc.valid, true);
+assert.equal(ethBtcBtc.isCoinMargined, true);
+assert.equal(ethBtcBtc.investmentCurrency, "BTC");
+assert.equal(buildCreateFundingFields(ethBtcBtc).investCoin, "BTC");
+assert.equal(buildCheckFundingFields(ethBtcBtc).invest_coin, "BTC");
+
+// Legacy detail without cateType still infers the Coin-M category from a
+// non-stable quote, while preserving an explicit USDT funding selection.
+const legacyEthBtc = resolveFuturesGridFunding({ investCoin: "USDT" }, "BTC");
+assert.equal(legacyEthBtc.isCoinMargined, true);
+assert.equal(legacyEthBtc.investmentCurrency, "USDT");
+assert.equal(buildCreateFundingFields(legacyEthBtc).cateType, "FUTURE_GRID_COIN_MARGINED");
+
+// Stablecoin-quoted USDT Futures keeps the existing default behavior.
+const usdtMarket = resolveFuturesGridFunding({}, "USDT");
+assert.equal(usdtMarket.valid, true);
+assert.equal(usdtMarket.isCoinMargined, false);
+assert.equal(usdtMarket.investmentCurrency, "USDT");
+assert.deepEqual(buildCreateFundingFields(usdtMarket), {});
+assert.deepEqual(buildCheckFundingFields(usdtMarket), {});
+
+// An explicit Coin-M cateType is authoritative even when the quote is stable,
+// which avoids classifying the product solely from its funding currency.
+const explicitCoinM = resolveFuturesGridFunding({
+  cateType: "FUTURE_GRID_COIN_MARGINED",
+  investCoin: "USDT",
+}, "USDT");
+assert.equal(explicitCoinM.valid, true);
+assert.equal(explicitCoinM.isCoinMargined, true);
+
+// The API permits USDT or the quote asset, not an arbitrary base coin.
+assert.equal(resolveFuturesGridFunding({ investCoin: "ETH" }, "BTC").valid, false);
+assert.equal(resolveFuturesGridFunding({ investCoin: "BTC", uiInvestCoin: "USDT" }, "BTC").valid, false);
+assert.equal(resolveFuturesGridFunding({ cateType: "NOT_A_CATEGORY" }, "BTC").valid, false);
+assert.equal(resolveFuturesGridFunding({ cateType: "LEVERAGE_GRID", cate_type: "FUTURE_GRID_COIN_MARGINED" }, "BTC").valid, false);
+
+// Balance lookup follows funding currency, not market quote/margin currency.
+const balances = {
+  data: {
+    botAccount: {
+      detail: {
+        list: [
+          { coin: "USDT", free: "125.5", balance: "200" },
+          { coin: "BTC", free: "0.001", balance: "0.5" },
+          { coin: "ETH", balance: "10" },
+        ],
+      },
+    },
+  },
+};
+assert.equal(getFreeBalanceFromBalances(balances, ethBtcUsdt.investmentCurrency), 125.5);
+assert.equal(getFreeBalanceFromBalances(balances, ethBtcBtc.investmentCurrency), 0.001);
+assert.equal(getFreeBalanceFromBalances(balances, "ETH"), 0, "total balance must not be used as free funds");
+
+console.log("futures-grid funding-currency regression tests ok");
