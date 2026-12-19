@@ -9,7 +9,8 @@ This repository automates a real Pionex futures-grid restarter. Treat every chan
    - [RESTART_DEFAULTS.md](./RESTART_DEFAULTS.md) — take-profit / stop-loss value-and-type rules.
    - [LEVERAGE_FALLBACK.md](./LEVERAGE_FALLBACK.md) — investment maximum, leverage fallback, and spending precision.
    - [SCHEDULE_RELIABILITY.md](./SCHEDULE_RELIABILITY.md) — historical scheduling observations and constraints.
-3. Inspect current source, tests, and workflow YAML on the target branch. Do not assume an old incident note, previous agent report, or commit description still matches current code.
+3. Read [SECURITY_REVIEW.md](./SECURITY_REVIEW.md) before changing any workflow, exchange request, or create/retry behavior.
+4. Inspect current source, tests, and workflow YAML on the target branch. Do not assume an old incident note, previous agent report, or commit description still matches current code.
 
 ## Operational safety — mandatory
 
@@ -32,9 +33,13 @@ This repository automates a real Pionex futures-grid restarter. Treat every chan
    node --check pionex-restarter.mjs
    node --check pionex-bot-orders.mjs
    node --check settlement-accounting.mjs
+   node --check hv-gate.mjs
+   node --check inspect-running-stops.mjs
+   node --check workflow-safety.test.mjs
    node pionex-restarter.mjs --self-test
    node pionex-bot-orders.test.mjs
    node settlement-accounting.test.mjs
+   node workflow-safety.test.mjs
    ~~~
 6. Inspect the final diff and confirm no workflow, schedule, secret, credential, or unrelated trading behavior changed. For documentation-only changes, still check links, commands, workflow names, and claims against the current repository.
 7. Report exactly what changed, the commit/branch, tests actually run and their outcomes, and anything not verified. Never claim a fix is deployed or live-verified when only a local test or documentation change was completed.
