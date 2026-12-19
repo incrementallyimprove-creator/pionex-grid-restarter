@@ -13,6 +13,7 @@ This is the repository's durable engineering memory for future agents. It record
 | *.test.mjs | Standalone regression tests for helper modules. The main restarter also has a --self-test mode. |
 | .github/workflows/tests.yml | Tests-only CI workflow. |
 | .github/workflows/main.yml | LIVE workflow, invoked by the external dispatcher; can reach Pionex and create a bot. |
+| .github/workflows/zizmor.yml | Offline workflow security analysis. |
 
 Useful focused documentation: [RESTART_DEFAULTS.md](./RESTART_DEFAULTS.md), [LEVERAGE_FALLBACK.md](./LEVERAGE_FALLBACK.md), and [SCHEDULE_RELIABILITY.md](./SCHEDULE_RELIABILITY.md).
 
@@ -98,7 +99,8 @@ This separates four different failure classes: discovery failure, detail retriev
 
 | Workflow | Purpose / behavior | Safe for routine verification? |
 | --- | --- | --- |
-| .github/workflows/tests.yml | Syntax checks and local self-tests; no Pionex credentials or trading steps. | **Yes** |
+| .github/workflows/tests.yml | Syntax checks, regression tests and workflow safety policy; no Pionex credentials or trading steps. | **Yes** |
+| .github/workflows/zizmor.yml | Offline workflow security analysis. | **Yes** |
 | .github/workflows/main.yml | Live workflow_dispatch entry point used by the external dispatcher; runs the HV gate and then the restarter against Pionex. | **No** |
 | .github/workflows/pionex-restarter.yml | Manual/reference workflow that also contains Pionex gate and restarter steps. | **No** |
 | Root pionex-restarter.yml | Reference/configuration note, not the workflow executed by Actions. | Not a test workflow |
