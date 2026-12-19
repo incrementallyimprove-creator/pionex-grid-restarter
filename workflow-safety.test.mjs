@@ -71,4 +71,12 @@ for (const [name, content] of workflowText) {
   }
 }
 
+const stopAuditSource = readFileSync("inspect-running-stops.mjs", "utf8");
+assert.match(stopAuditSource, /aggregate only/,
+  "the scheduled read-only stop audit must identify itself as aggregate-only");
+assert.doesNotMatch(stopAuditSource, /buOrderId:\\s*listedOrder\\.buOrderId|pair:\\s*String\\(listedOrder\\.base/,
+  "public stop-audit output must not publish per-bot identifiers or pairs");
+assert.doesNotMatch(stopAuditSource, /lossStopType:\\s*data\\.lossStopType|profitStopType:\\s*data\\.profitStopType/,
+  "public stop-audit output must not publish per-bot stop values or strategy settings");
+
 console.log("workflow safety policy tests ok");
