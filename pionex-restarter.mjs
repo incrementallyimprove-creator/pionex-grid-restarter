@@ -2501,7 +2501,7 @@ async function run() {
     const probeAudit = {
       leverage,
       requestedInvestment: investment,
-      availableCapital: freeNum,
+      availableCapital: quoteCapital,
       quoteInvestmentQuery: uiRangeData.quote_investment,
       extraMargin: uiRangeData.extra_margin,
       minInvestment: uiBounds.minInvestment,
@@ -2566,7 +2566,7 @@ async function run() {
         fromLeverage: previousLeverage,
         toLeverage: leverage,
         requestedInvestment: investment,
-        availableCapital: freeNum,
+        availableCapital: quoteCapital,
         uiDisplayedMaxInvestment: uiBounds.maxInvestment,
         validationMessage: uiBounds.message,
       };
@@ -2686,7 +2686,7 @@ async function run() {
           pair: `${base}_${quote}`,
           isCoinMargined,
           originalInvestment: precisionRejectedInvestment,
-          availableCapital: freeNum,
+          availableCapital: quoteCapital,
           validatorMessage: msg,
           validatorMaxDecimals: spendDp,
           returnedMinInvestment: initialBounds.minInvestment,
