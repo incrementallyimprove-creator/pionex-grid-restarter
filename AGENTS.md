@@ -45,3 +45,16 @@ This repository automates a real Pionex futures-grid restarter. Treat every chan
 - There is no root README or package manifest in the current layout. Use this file as the agent entry point and keep domain-specific explanations in focused Markdown documents rather than inventing a package script.
 - Keep agent knowledge in [AGENT_LEARNINGS.md](./AGENT_LEARNINGS.md). Record durable, verified lessons and explicitly label unresolved hypotheses/open issues.
 - Avoid unnecessary human handoffs. Inspect the available repository permissions, connector capabilities, and safe automation paths before declaring a task blocked; never bypass the live-trading safety boundary to avoid a handoff.
+
+
+## Additional red-team safeguards
+
+- Never dispatch a workflow that can create a bot. Keep the LIVE `main.yml` workflow serialized with `cancel-in-progress: false`; an active create/verify sequence must not be cancelled by a newer dispatch.
+- Never add a legacy workflow that writes directly to `main`. Trading-code edits must go through a branch, a pull request, the tests-only workflow, and a reviewed merge.
+- A completed-order profitability decision requires successfully retrieved authoritative order detail. Do not silently fall back to a list-summary object when the detail endpoint fails.
+- Use only a live ticker for recentering. Historical open/close prices from a completed bot are not substitutes for current prices.
+- Do not use total balance as spendable capital. Require explicit `free` or `available` balance fields.
+- Require explicit, supported template grid type, row count, trend, and leverage. Do not silently invent strategy settings.
+- Unknown bot types or missing close timestamps must not be treated as known futures-grid records.
+- Treat a create POST as non-idempotent. Never retry a transient/timeout create result automatically; report an ambiguous outcome and let read-only order discovery resolve it.
+- Assume this repository's Actions logs and artifacts are public while the repository is public. Do not print or upload account-specific balances, position identifiers, settlement amounts, or full PnL payloads.
