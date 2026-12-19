@@ -5,6 +5,7 @@ import {
   buildCreateFundingFields,
   convertFundingAmountToQuote,
   getFreeBalanceFromBalances,
+  parseFreshQuoteToUsdtTicker,
   resolveFuturesGridFunding,
 } from "./futures-grid-funding.mjs";
 
@@ -1908,22 +1909,9 @@ async function resolveQuoteToUsdtPrice(quote) {
   const sym = `${currency}_USDT`;
   try {
     const tick = await publicGet("/api/v1/market/tickers", `symbol=${encodeURIComponent(sym)}`);
-    const row =
-      tick?.data?.tickers?.[0] ||
-      tick?.tickers?.[0] ||
-      tick?.data?.[0] ||
-      tick?.data;
-    const returnedSymbol = String(row?.symbol || "").trim().toUpperCase();
-    const price = toNum(row?.close ?? row?.last ?? row?.price ?? row?.c);
-    const tickerTime = Number(row?.time);
-    const now = Date.now();
-    const fresh =
-      Number.isFinite(tickerTime) &&
-      tickerTime > 0 &&
-      tickerTime <= now + 5_000 &&
-      now - tickerTime <= 120_000;
-    if (returnedSymbol === sym && price > 0 && fresh) {
-      return { price, source: `spot-ticker:${sym}`, tickerTime };
+    const parsed = parseFreshQuoteToUsdtTicker(tick, sym);
+    if (parsed.valid) {
+      return { price: parsed.price, source: `spot-ticker:${sym}`, tickerTime: parsed.timestamp };
     }
   } catch (_) {}
   return { price: null, source: null };
