@@ -1,5 +1,16 @@
 import { BOT_ORDER_STATUS, fetchBotOrders } from "./pionex-bot-orders.mjs";
 import { decideProfitability, evaluateSettlement } from "./settlement-accounting.mjs";
+import {
+  buildCheckFundingFields,
+  buildCheckOrderData,
+  buildCreateFundingFields,
+  buildCreateOrderData,
+  convertFundingAmountToQuote,
+  getFreeBalanceFromBalances,
+  isBelowStableQuoteMinimum,
+  parseFreshQuoteToUsdtTicker,
+  resolveFuturesGridFunding,
+} from "./futures-grid-funding.mjs";
 
 // Pionex futures-grid restarter — GitHub Actions / Node 22
 //
@@ -1605,9 +1616,6 @@ function selfTest() {
     leverage: 5,
     quote_investment: "200",
     extra_margin: true,
-    invest_coin: "BTC",
-    investment_from: "USER",
-    cate_type: "FUTURE_GRID_COIN_MARGINED",
   });
   if (
     uiProbeData.quote_investment !== "0" ||
@@ -1618,11 +1626,11 @@ function selfTest() {
     uiProbeData.row !== 75 ||
     uiProbeData.grid_type !== "arithmetic" ||
     uiProbeData.trend !== "long" ||
-    uiProbeData.invest_coin !== "BTC" ||
-    uiProbeData.investment_from !== "USER" ||
-    uiProbeData.cate_type !== "FUTURE_GRID_COIN_MARGINED"
+    "invest_coin" in uiProbeData ||
+    "investment_from" in uiProbeData ||
+    "cate_type" in uiProbeData
   ) {
-    throw new Error("self-test UI range probe must preserve grid/risk settings and force zero/manual investment");
+    throw new Error("self-test UI range probe must preserve quote-grid settings, force zero/manual investment, and omit unsupported funding fields");
   }
 
   const uiDisplayedRange = {
@@ -1858,32 +1866,8 @@ async function pionex(method, path, query = "", body = "", signed = true) {
 const signedGet = (path, query = "") => pionex("GET", path, query, "", true);
 const publicGet = (path, query = "") => pionex("GET", path, query, "", false);
 const signedPost = (path, bodyObj) => pionex("POST", path, "", JSON.stringify(bodyObj), true);
-function freeQuoteFromBalances(bal, quote) {
-  let free = 0;
-  const roots = [
-    bal?.data?.botAccount?.detail,
-    bal?.botAccount?.detail,
-    bal?.data?.mainAccount?.detail,
-    bal?.mainAccount?.detail,
-    bal?.data?.accounts,
-  ];
-  for (const root of roots) {
-    if (!root) continue;
-    const blocks = Array.isArray(root) ? root : [root];
-    for (const block of blocks) {
-      const list = block?.list || block?.balances || (Array.isArray(block) ? block : null);
-      if (!list) continue;
-      for (const item of list) {
-        if (item?.coin === quote || item?.currency === quote) {
-          // Total balance can include locked funds. Only an explicit free /
-          // available field is spendable capital; never substitute balance.
-          const f = toNum(item.free ?? item.available);
-          if (f != null && f > free) free = f;
-        }
-      }
-    }
-  }
-  return free;
+function freeQuoteFromBalances(bal, currency) {
+  return getFreeBalanceFromBalances(bal, currency);
 }
 
 async function resolveCurrentPrice(base, quote) {
@@ -1909,6 +1893,30 @@ async function resolveCurrentPrice(base, quote) {
   // A prior bot's open/close price is historical, not a current market quote.
   // If every live ticker symbol fails, skip creation instead of centering a new
   // grid on stale data (which would make the mid-error guard meaningless).
+  return { price: null, source: null };
+}
+
+/**
+ * Resolve the live USDT price of the market's quote asset. For an ETH/BTC
+ * Coin-M market this returns BTC/USDT, which allows a USDT funding balance to
+ * be expressed as quoteInvestment in BTC for checkParams/create. This is only
+ * a read-only reference-price calculation; Pionex performs the actual
+ * investCoin=USDT conversion when the create request is accepted.
+ */
+async function resolveQuoteToUsdtPrice(quote) {
+  const currency = String(quote || "").trim().toUpperCase();
+  if (!currency) return { price: null, source: null };
+  if (currency === "USDT") return { price: 1, source: "identity:USDT" };
+
+  // Use the spot quote/USDT pair, not a perp mark or an old template price.
+  const sym = `${currency}_USDT`;
+  try {
+    const tick = await publicGet("/api/v1/market/tickers", `symbol=${encodeURIComponent(sym)}`);
+    const parsed = parseFreshQuoteToUsdtTicker(tick, sym);
+    if (parsed.valid) {
+      return { price: parsed.price, source: `spot-ticker:${sym}`, tickerTime: parsed.timestamp };
+    }
+  } catch (_) {}
   return { price: null, source: null };
 }
 
@@ -1956,6 +1964,7 @@ function extractFuturesGridOrderData(response) {
     "closeSellModel", "close_sell_model", "unlockQuoteAmount", "unlock_quote_amount",
     "unlockUsdtAmount", "unlock_usdt_amount", "quoteInvestment", "quote_investment",
     "usdtInvestment", "usdt_investment", "investCoin", "invest_coin",
+    "uiInvestCoin", "ui_invest_coin", "cateType", "cate_type",
     "openQuotePrice", "open_quote_price", "investmentFrom", "investment_from",
     "riskStatus", "risk_status", "liquidationTriggered", "liquidation_triggered",
   ]);
@@ -2185,20 +2194,83 @@ async function run() {
     };
   }
 
-  const bal = await signedGet("/api/v1/wallet/balancesFull");
-  const freeNum = freeQuoteFromBalances(bal, quote);
-  if (!(freeNum > 0)) {
-    return { message: "No balance", pair: `${base}_${quote}`, lastProfit: profit };
-  }
-  if ((quote === "USDT" || quote === "USDC") && freeNum < MIN_QUOTE_INVEST) {
+  // Resolve the original investment input independently from the product's
+  // quote/margin currency. Coin-M ETH/BTC may be funded in USDT; Pionex performs
+  // the supported conversion, so the restarter must use the USDT free balance
+  // and preserve investCoin=USDT while retaining the Coin-M category.
+  const fundingConfig = resolveFuturesGridFunding(d, quote);
+  if (!fundingConfig.valid) {
     return {
-      message: "Free quote below minimum — skip",
+      message: "Template funding currency/category is ambiguous — skip create",
       pair: `${base}_${quote}`,
+      lastBotId: lastBot.buOrderId,
+      lastProfit: profit,
+      fundingConfig,
+    };
+  }
+  const investmentCurrency = fundingConfig.investmentCurrency;
+
+  const bal = await signedGet("/api/v1/wallet/balancesFull");
+  const freeNum = freeQuoteFromBalances(bal, investmentCurrency);
+  if (!(freeNum > 0)) {
+    return {
+      message: "No free balance in template investment currency",
+      pair: `${base}_${quote}`,
+      investmentCurrency,
+      lastProfit: profit,
+    };
+  }
+  if (isBelowStableQuoteMinimum(quote, investmentCurrency, freeNum, MIN_QUOTE_INVEST)) {
+    return {
+      message: "Free investment-currency balance below minimum — skip",
+      pair: `${base}_${quote}`,
+      investmentCurrency,
       free: freeNum,
       min: MIN_QUOTE_INVEST,
       lastProfit: profit,
     };
   }
+  let quoteToUsdtPrice = null;
+  let quoteToUsdtPriceSource = null;
+  if (investmentCurrency !== quote) {
+    const quotePrice = await resolveQuoteToUsdtPrice(quote);
+    quoteToUsdtPrice = quotePrice.price;
+    quoteToUsdtPriceSource = quotePrice.source;
+    if (!(quoteToUsdtPrice > 0)) {
+      return {
+        message: "Could not resolve live quote-to-USDT conversion price — skip create",
+        pair: `${base}_${quote}`,
+        investmentCurrency,
+        availableFundingBalance: freeNum,
+        quoteToUsdtPriceSource,
+        lastProfit: profit,
+      };
+    }
+  }
+
+  const fundingConversion = convertFundingAmountToQuote(
+    freeNum,
+    investmentCurrency,
+    quote,
+    quoteToUsdtPrice,
+  );
+  if (!fundingConversion.valid || !(fundingConversion.quoteInvestment > 0)) {
+    return {
+      message: "Could not safely express available funding as quoteInvestment — skip create",
+      pair: `${base}_${quote}`,
+      investmentCurrency,
+      availableFundingBalance: freeNum,
+      quoteToUsdtPrice,
+      fundingConversion,
+      lastProfit: profit,
+    };
+  }
+  // Pionex checkParams/create use quoteInvestment in the market's quote asset.
+  // investCoin on the create payload separately selects the user's funding
+  // currency and lets Pionex perform its supported conversion.
+  const quoteCapitalExact = fundingConversion.quoteInvestment;
+  const quoteCapital = fundingConversion.quoteInvestmentNumber;
+
   const { price: currentPrice, source: priceSource } = await resolveCurrentPrice(base, quote);
   if (!(currentPrice > 0)) {
     return {
@@ -2212,7 +2284,7 @@ async function run() {
   // Probe at high decimal precision, then let checkParams provide the actual
   // quote_investment spending limit. market.quotePrecision applies to grid prices.
   let investmentPrecision = MAX_QUOTE_INVESTMENT_DECIMALS;
-  let investment = roundInvestment(freeNum, quote, investmentPrecision);
+  let investment = roundInvestment(quoteCapitalExact, quote, investmentPrecision);
   const templateSettings = resolveTemplateSettings(d);
   if (!templateSettings.valid) {
     return {
@@ -2318,7 +2390,14 @@ async function run() {
     },
   }));
 
-  const isCoinMargined = quote !== "USDT" && quote !== "USDC";
+  const isCoinMargined = fundingConfig.isCoinMargined;
+  const fundingFields = {
+    investmentCurrency,
+    investmentCurrencySource: fundingConfig.investmentCurrencySource,
+    productCategory: fundingConfig.category,
+    isCoinMargined,
+  };
+  console.log(JSON.stringify({ restartFundingConfiguration: fundingFields }));
   let leverage = templateLeverage;
 
   const buildCreateBuOrderData = () => {
@@ -2339,13 +2418,7 @@ async function run() {
       ...(profitStopType === "price_limit" ? { profitStopLimitPrice } : {}),
       ...(lossStopType === "price_limit" ? { lossStopLimitPrice } : {}),
     };
-    if (isCoinMargined) {
-      buOrderData.extraMargin = "0";
-      buOrderData.investmentFrom = "USER";
-      buOrderData.investCoin = quote;
-      buOrderData.cateType = "FUTURE_GRID_COIN_MARGINED";
-    }
-    return buOrderData;
+    return buildCreateOrderData(buOrderData, fundingConfig);
   };
 
   const buildCheckBuOrderData = (quoteInvestment = investment) => {
@@ -2357,14 +2430,8 @@ async function run() {
       trend,
       leverage,
       quote_investment: String(quoteInvestment),
-      extra_margin: false,
     };
-    if (isCoinMargined) {
-      buOrderData.invest_coin = quote;
-      buOrderData.investment_from = "USER";
-      buOrderData.cate_type = "FUTURE_GRID_COIN_MARGINED";
-    }
-    return buOrderData;
+    return buildCheckOrderData(buOrderData, fundingConfig);
   };
 
   let checkRaw = null;
@@ -2376,7 +2443,12 @@ async function run() {
     applied: false,
     templateLeverage: leverage,
     selectedLeverage: leverage,
-    availableCapital: freeNum,
+    availableCapital: quoteCapital,
+    availableCapitalCurrency: quote,
+    fundingCurrency: investmentCurrency,
+    availableFundingBalance: freeNum,
+    quoteToUsdtPrice,
+    quoteToUsdtPriceSource,
     requestedInvestment: investment,
     maxInvestment: null,
     uiDisplayedMinInvestment: null,
@@ -2421,7 +2493,7 @@ async function run() {
     const probeAudit = {
       leverage,
       requestedInvestment: investment,
-      availableCapital: freeNum,
+      availableCapital: quoteCapital,
       quoteInvestmentQuery: uiRangeData.quote_investment,
       extraMargin: uiRangeData.extra_margin,
       minInvestment: uiBounds.minInvestment,
@@ -2437,7 +2509,9 @@ async function run() {
       return {
         message: "Pionex UI-displayed investment maximum unavailable — skip create",
         pair: `${base}_${quote}`,
-        availableCapital: freeNum,
+        availableCapital: quoteCapital,
+        availableFundingBalance: freeNum,
+        fundingCurrency: investmentCurrency,
         investment,
         leverage,
         leverageFallback,
@@ -2460,7 +2534,9 @@ async function run() {
         return {
           message: "Available capital exceeds Pionex UI maximum investment at 1x leverage — skip create",
           pair: `${base}_${quote}`,
-          availableCapital: freeNum,
+          availableCapital: quoteCapital,
+          availableFundingBalance: freeNum,
+          fundingCurrency: investmentCurrency,
           investment,
           maxInvestment: uiBounds.maxInvestment,
           uiDisplayedMinInvestment: uiBounds.minInvestment,
@@ -2482,7 +2558,7 @@ async function run() {
         fromLeverage: previousLeverage,
         toLeverage: leverage,
         requestedInvestment: investment,
-        availableCapital: freeNum,
+        availableCapital: quoteCapital,
         uiDisplayedMaxInvestment: uiBounds.maxInvestment,
         validationMessage: uiBounds.message,
       };
@@ -2532,7 +2608,9 @@ async function run() {
         return {
           message: "Full-investment check remains above Pionex max_investment at 1x leverage — skip create",
           pair: `${base}_${quote}`,
-          availableCapital: freeNum,
+          availableCapital: quoteCapital,
+          availableFundingBalance: freeNum,
+          fundingCurrency: investmentCurrency,
           investment,
           uiDisplayedMaxInvestment: uiBounds.maxInvestment,
           fullAmountCheckMaxInvestment: fullCheckBounds.maxInvestment,
@@ -2572,14 +2650,16 @@ async function run() {
   if (checkRaw && checkRaw.result === false) {
     const msg = String(checkRaw.message || "");
     const minInv = toNum(checkRaw.data?.min_investment ?? checkRaw.data?.minInvestment);
-    if (minInv != null && minInv > freeNum) {
+    if (minInv != null && minInv > quoteCapital) {
       const reason = exchangeReason(checkRaw);
       return {
         message: reason
           ? `Below exchange min investment — skip (${reason})`
           : "Below exchange min investment — skip",
         pair: `${base}_${quote}`,
-        free: freeNum,
+        availableFundingBalance: freeNum,
+        fundingCurrency: investmentCurrency,
+        availableQuoteCapital: quoteCapital,
         minInvestment: minInv,
         lastProfit: profit,
         leverageFallback,
@@ -2598,7 +2678,7 @@ async function run() {
           pair: `${base}_${quote}`,
           isCoinMargined,
           originalInvestment: precisionRejectedInvestment,
-          availableCapital: freeNum,
+          availableCapital: quoteCapital,
           validatorMessage: msg,
           validatorMaxDecimals: spendDp,
           returnedMinInvestment: initialBounds.minInvestment,
@@ -2607,7 +2687,7 @@ async function run() {
       }));
 
       investmentPrecision = Math.min(investmentPrecision, spendDp);
-      investment = roundInvestment(freeNum, quote, investmentPrecision);
+      investment = roundInvestment(quoteCapitalExact, quote, investmentPrecision);
       requestedInvestment = toNum(investment);
       leverageFallback.requestedInvestment = investment;
       leverageFallback.investmentPrecision = investmentPrecision;
@@ -2621,7 +2701,7 @@ async function run() {
         precisionFailure,
         checkRaw,
         precisionRejectedInvestment,
-        freeNum,
+        quoteCapital,
         isCoinMargined,
       );
 
@@ -2666,7 +2746,7 @@ async function run() {
       if (
         /less than min investment/i.test(String(checkRaw.message || "")) &&
         minInvestment != null &&
-        minInvestment <= freeNum &&
+        minInvestment <= quoteCapital &&
         toNum(investment) < minInvestment
       ) {
         const minimumAtSpendingPrecision = ceilDecimalString(
@@ -2676,7 +2756,7 @@ async function run() {
         const minimumAtSpendingPrecisionNum = toNum(minimumAtSpendingPrecision);
         if (
           minimumAtSpendingPrecisionNum != null &&
-          minimumAtSpendingPrecisionNum > freeNum
+          minimumAtSpendingPrecisionNum > quoteCapital
         ) {
           return {
             message: "No valid quote investment fits the available balance at Pionex spending precision — skip create",
@@ -2685,12 +2765,14 @@ async function run() {
             currentPrice,
             priceSource,
             ...market,
-            availableCapital: freeNum,
+            availableCapital: quoteCapital,
+            availableFundingBalance: freeNum,
+            fundingCurrency: investmentCurrency,
             requestedInvestment: investment,
             investmentPrecision,
             minInvestment,
             minimumAtSpendingPrecision,
-            additionalCapitalRequired: minimumAtSpendingPrecisionNum - freeNum,
+            additionalCapitalRequired: minimumAtSpendingPrecisionNum - quoteCapital,
             newRange: { top, bottom, mid: newMid, gridType, row: rowCount },
             templateRow,
             isCoinMargined,
@@ -2822,7 +2904,14 @@ async function run() {
     midErrorPct: midErr != null ? midErr * 100 : null,
     investment,
     investmentPrecision,
+    investmentCurrency,
+    availableFundingBalance: freeNum,
+    quoteCapital,
+    quoteToUsdtPrice,
+    quoteToUsdtPriceSource,
+    fundingConversion,
     freeBefore: freeNum,
+    freeBeforeCurrency: investmentCurrency,
     leverage,
     leverageFallback,
     precisionOnlyCreateFallback,

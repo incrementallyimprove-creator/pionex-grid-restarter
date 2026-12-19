@@ -30,6 +30,8 @@ jobs:
           node --check pionex-restarter.mjs
           node --check pionex-bot-orders.mjs
           node --check settlement-accounting.mjs
+          node --check futures-grid-funding.mjs
+          node --check futures-grid-funding.test.mjs
           node --check hv-gate.mjs
           node --check inspect-running-stops.mjs
           node --check workflow-safety.test.mjs
@@ -39,6 +41,9 @@ jobs:
         run: node pionex-bot-orders.test.mjs
       - name: Settlement accounting regression tests
         run: node settlement-accounting.test.mjs
+
+      - name: Futures-grid funding-currency regression tests
+        run: node futures-grid-funding.test.mjs
 
       - name: Workflow safety policy tests
         run: node workflow-safety.test.mjs

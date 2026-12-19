@@ -3,7 +3,7 @@ import { decideProfitability, evaluateSettlement } from "./settlement-accounting
 
 const q = (overrides = {}) => ({
   quote: "ETH", investmentFrom: "USER", investCoin: "ETH",
-  quoteInvestment: "0.0016", extraMargin: "0",
+  quoteInvestment: "0.0016", extraMargin: "0", openQuotePrice: "2000",
   closeSellModel: "TO_QUOTE", unlockQuoteAmount: "0.00164", ...overrides,
 });
 
@@ -30,10 +30,11 @@ assert.equal(r.investmentField, "quoteInvestment", "diagnostics must name the ba
 r = evaluateSettlement(q({ closeSellModel: "TO_USDT", unlockUsdtAmount: "3.4", usdtInvestment: "0", openQuotePrice: "2000" }), {});
 assert.equal(r.status, "profit", "zero non-applicable USDT field falls back to documented quote conversion");
 assert.equal(r.investedAmount, 3.2);
-r = evaluateSettlement(q({ closeSellModel: "TO_QUOTE", investCoin: "USDT", quoteInvestment: "3.2", usdtInvestment: "3.2", openQuotePrice: "2000", unlockQuoteAmount: "0.0017" }), {});
+r = evaluateSettlement(q({ closeSellModel: "TO_QUOTE", investCoin: "USDT", quoteInvestment: "0.0016", usdtInvestment: "3.2", openQuotePrice: "2000", unlockQuoteAmount: "0.0017" }), {});
 assert.equal(r.status, "profit");
-assert.equal(r.conversion, "USDT investment / openQuotePrice");
-assert.equal(r.investedAmount, 0.0016);
+assert.equal(r.conversion, "quoteInvestment reconciled to usdtInvestment through openQuotePrice");
+assert.equal(r.investmentField, "quoteInvestment");
+assert.equal(r.investedAmount, 0.0016, "TO_QUOTE must compare BTC/ETH proceeds against converted quote-asset principal");
 
 r = evaluateSettlement(q({ investmentFrom: "FUTURE_GRID_BONUS" }), {});
 assert.equal(r.status, "unknown");
@@ -44,8 +45,8 @@ r = evaluateSettlement(q({ investCoin: "ETH", uiInvestCoin: "USDT" }), {});
 assert.equal(r.status, "unknown", "conflicting currency declarations must fail closed");
 r = evaluateSettlement(q({ profitWithdrawn: "0", profitWithdrawnU: "0.00001" }), {});
 assert.equal(r.status, "unknown", "user-only withdrawn profit must not be hidden by a zero aggregate field");
-r = evaluateSettlement(q({ closeSellModel: "TO_QUOTE", investCoin: "USDT", quoteInvestment: "3.2", openQuotePrice: "0" }), {});
-assert.equal(r.status, "unknown", "zero conversion price is invalid");
+r = evaluateSettlement(q({ closeSellModel: "TO_QUOTE", investCoin: "USDT", quoteInvestment: "0.0016", usdtInvestment: "3.2", openQuotePrice: "0" }), {});
+assert.equal(r.status, "unknown", "zero conversion price is invalid when both quote and USDT investment fields must reconcile");
 for (const field of ["extraMargin", "profitWithdrawn", "profitWithdrawnU", "sharedProfit", "bonusFee", "bonusBackQuote"]) {
   r = evaluateSettlement(q({ [field]: "0.0001" }), {});
   assert.equal(r.status, "unknown", field + " must fail closed when non-zero");
@@ -58,6 +59,61 @@ r = evaluateSettlement(q({ quoteInvestment: "0.000000000000000001", unlockQuoteA
 assert.equal(r.status, "profit", "tiny coin-denominated comparisons retain decimal precision");
 r = evaluateSettlement(q({ unlockQuoteAmount: "1e-4", quoteInvestment: "9e-5" }), {});
 assert.equal(r.status, "profit", "scientific notation is supported");
+
+// Incident regression: ETH/BTC Coin-M grid initially funded in USDT.
+// Pionex records the quote-asset principal separately from its USDT equivalent.
+// A TO_QUOTE close returns BTC, so compare unlockQuoteAmount with quoteInvestment;
+// reconcile (do not equate) the USDT amount via openQuotePrice.
+const ethBtcUsdtFunded = {
+  base: "ETH",
+  quote: "BTC",
+  cateType: "FUTURE_GRID_COIN_MARGINED",
+  investmentFrom: "USER",
+  investCoin: "USDT",
+  uiInvestCoin: "USDT",
+  quoteInvestment: "0.00100000",
+  usdtInvestment: "100.00",
+  openQuotePrice: "100000",
+  extraMargin: "0",
+  closeSellModel: "TO_QUOTE",
+  unlockQuoteAmount: "0.00110000",
+};
+r = evaluateSettlement(ethBtcUsdtFunded, {});
+assert.equal(r.status, "profit", "USDT-funded ETH/BTC Coin-M TO_QUOTE should be evaluated in BTC");
+assert.equal(r.returnCurrency, "BTC");
+assert.equal(r.investmentField, "quoteInvestment");
+assert.equal(r.investedAmount, 0.001);
+assert.ok(Math.abs(r.profitAmount - 0.0001) < 1e-12);
+
+// Same funding record, but close-to-USDT must compare USDT proceeds with
+// usdtInvestment (not quoteInvestment's BTC-denominated number).
+r = evaluateSettlement({
+  ...ethBtcUsdtFunded,
+  closeSellModel: "TO_USDT",
+  unlockUsdtAmount: "101.00",
+}, {});
+assert.equal(r.status, "profit", "ETH/BTC Coin-M TO_USDT should compare in USDT");
+assert.equal(r.returnCurrency, "USDT");
+assert.equal(r.investmentField, "usdtInvestment");
+assert.equal(r.investedAmount, 100);
+assert.equal(r.profitAmount, 1);
+
+// Break-even and loss remain ineligible; a positive sharing or stale field
+// cannot override the actual same-currency return comparison.
+r = evaluateSettlement({ ...ethBtcUsdtFunded, unlockQuoteAmount: "0.00100000" }, {});
+assert.equal(r.status, "not_profitable", "ETH/BTC settlement at exact BTC break-even is not profitable");
+r = evaluateSettlement({ ...ethBtcUsdtFunded, unlockQuoteAmount: "0.00099000" }, {});
+assert.equal(r.status, "not_profitable", "ETH/BTC settlement below BTC principal is not profitable");
+
+// Different denominations must reconcile through openQuotePrice. A raw-value
+// comparison (0.001 BTC versus 100 USDT) is invalid; inconsistent conversion
+// metadata must still fail closed.
+r = evaluateSettlement({ ...ethBtcUsdtFunded, usdtInvestment: "101.00" }, {});
+assert.equal(r.status, "unknown", "inconsistent quote-to-USDT investment fields must fail closed");
+r = evaluateSettlement({ ...ethBtcUsdtFunded, openQuotePrice: undefined }, {});
+assert.equal(r.status, "unknown", "two-denomination investment fields require the conversion price to reconcile");
+r = evaluateSettlement({ ...ethBtcUsdtFunded, investCoin: "BTC", uiInvestCoin: "BTC" }, {});
+assert.equal(r.status, "profit", "coin-funded ETH/BTC must retain the same BTC-denominated settlement comparison");
 
 console.log("settlement accounting regression tests ok");
 
