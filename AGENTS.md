@@ -1,0 +1,47 @@
+# Agent instructions
+
+This repository automates a real Pionex futures-grid restarter. Treat every change as production-sensitive: a successful live run can create a leveraged bot. These instructions apply to coding agents and automated maintenance tasks.
+
+## Read first
+
+1. Read this file, then [AGENT_LEARNINGS.md](./AGENT_LEARNINGS.md).
+2. Read the focused document for the area being changed:
+   - [RESTART_DEFAULTS.md](./RESTART_DEFAULTS.md) — take-profit / stop-loss value-and-type rules.
+   - [LEVERAGE_FALLBACK.md](./LEVERAGE_FALLBACK.md) — investment maximum, leverage fallback, and spending precision.
+   - [SCHEDULE_RELIABILITY.md](./SCHEDULE_RELIABILITY.md) — historical scheduling observations and constraints.
+3. Inspect current source, tests, and workflow YAML on the target branch. Do not assume an old incident note, previous agent report, or commit description still matches current code.
+
+## Operational safety — mandatory
+
+- **Never dispatch a live trading workflow for testing or verification.** Do not call workflow_dispatch for .github/workflows/main.yml or .github/workflows/pionex-restarter.yml; either can reach Pionex and create a bot.
+- The routine tests-only workflow is .github/workflows/tests.yml. It runs syntax checks and local self-tests; use it for CI verification. Its manual dispatch is the safe workflow dispatch in this repository.
+- The external cron-job.org dispatcher owns live-run timing. Do not add, remove, or change schedules, dispatch frequency, concurrency, or external-dispatch assumptions unless the user explicitly authorizes that scope.
+- Do not use Pionex credentials, call trading endpoints, create/adjust/cancel bots, or modify existing bots to validate a code change.
+- A successful GitHub Actions run can mean the restarter deliberately skipped. Distinguish workflow/job success from a passed profitability gate and from successful bot creation.
+- Preserve restart-only behavior: an already-running bot is not to be adjusted by this restarter.
+- Keep failures conservative. Missing, stale, malformed, contradictory, or unreconciled financial evidence must not be converted into a profitability pass.
+
+## Change and verification discipline
+
+1. Reproduce the issue from current source, fixtures, and logs. Separate observed facts from hypotheses and proposed API interpretations.
+2. Trace the entire decision path, not only the first failing condition: order discovery, closed-order detail, field extraction, accounting, stop-loss/liquidation veto, profitability decision, and restart eligibility.
+3. Prefer small, isolated, auditable changes. Keep accounting logic pure and testable where practical. Do not replace exact decimal arithmetic with floating-point comparisons.
+4. Add regression tests for the reported case and nearby missing, malformed, conflicting, stale, and boundary cases. Include a test proving existing safety vetoes still win.
+5. Run the exact local checks used by .github/workflows/tests.yml:
+   ~~~sh
+   node --check pionex-restarter.mjs
+   node --check pionex-bot-orders.mjs
+   node --check settlement-accounting.mjs
+   node pionex-restarter.mjs --self-test
+   node pionex-bot-orders.test.mjs
+   node settlement-accounting.test.mjs
+   ~~~
+6. Inspect the final diff and confirm no workflow, schedule, secret, credential, or unrelated trading behavior changed. For documentation-only changes, still check links, commands, workflow names, and claims against the current repository.
+7. Report exactly what changed, the commit/branch, tests actually run and their outcomes, and anything not verified. Never claim a fix is deployed or live-verified when only a local test or documentation change was completed.
+
+## Repository conventions
+
+- The project uses Node.js ES modules and standalone node:assert/strict test scripts; follow the existing pattern unless the repository has since changed.
+- There is no root README or package manifest in the current layout. Use this file as the agent entry point and keep domain-specific explanations in focused Markdown documents rather than inventing a package script.
+- Keep agent knowledge in [AGENT_LEARNINGS.md](./AGENT_LEARNINGS.md). Record durable, verified lessons and explicitly label unresolved hypotheses/open issues.
+- Avoid unnecessary human handoffs. Inspect the available repository permissions, connector capabilities, and safe automation paths before declaring a task blocked; never bypass the live-trading safety boundary to avoid a handoff.
