@@ -4,6 +4,7 @@ import {
   buildCreateFundingFields,
   convertFundingAmountToQuote,
   getFreeBalanceFromBalances,
+  isBelowStableQuoteMinimum,
   parseFreshQuoteToUsdtTicker,
   resolveFuturesGridFunding,
 } from "./futures-grid-funding.mjs";
@@ -90,6 +91,14 @@ assert.equal(convertFundingAmountToQuote("100", "USDT", "BTC", 0).valid, false,
   "missing conversion rates must fail closed instead of guessing");
 assert.equal(convertFundingAmountToQuote("100", "ETH", "BTC", 100000).valid, false,
   "unsupported input-currency conversions must fail closed");
+
+// Stable minimum is meaningful only when input and quote units match.
+assert.equal(isBelowStableQuoteMinimum("USDT", "USDT", "0.5", 1), true);
+assert.equal(isBelowStableQuoteMinimum("USDT", "USDT", "1", 1), false);
+assert.equal(isBelowStableQuoteMinimum("BTC", "USDT", "0.5", 1), false,
+  "USDT-funded BTC-quote Coin-M uses Pionex's BTC-denominated checkParams minimum");
+assert.equal(isBelowStableQuoteMinimum("BTC", "BTC", "0.000001", 1), false);
+assert.equal(isBelowStableQuoteMinimum("USDT", "USDC", "0.5", 1), false);
 
 // Pionex spot tickers must match the requested pair and carry a fresh
 // millisecond timestamp. Missing/stale/mismatched data must not size a bot.
