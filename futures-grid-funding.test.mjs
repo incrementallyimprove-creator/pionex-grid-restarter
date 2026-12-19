@@ -37,7 +37,7 @@ assert.equal(ethBtcBtc.valid, true);
 assert.equal(ethBtcBtc.isCoinMargined, true);
 assert.equal(ethBtcBtc.investmentCurrency, "BTC");
 assert.equal(buildCreateFundingFields(ethBtcBtc).investCoin, "BTC");
-assert.equal(buildCheckFundingFields(ethBtcBtc).invest_coin, "BTC");
+assert.deepEqual(buildCheckFundingFields(ethBtcBtc), { extra_margin: false });
 
 // Legacy detail without cateType still infers the Coin-M category from a
 // non-stable quote, while preserving an explicit USDT funding selection.
