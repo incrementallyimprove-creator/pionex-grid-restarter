@@ -29,9 +29,8 @@ jobs:
         run: node pionex-bot-orders.test.mjs
       - name: Settlement accounting regression tests
         run: node settlement-accounting.test.mjs
-      - name: Apply runtime fallback patch and run restarter self-test
+      - name: Run committed restarter self-test
         run: |
-          node adaptive-row-fallback.mjs --patch
           node --check pionex-restarter.mjs
           node pionex-restarter.mjs --self-test
 
