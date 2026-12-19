@@ -6,7 +6,7 @@ function parseDecimal(value) {
   if (typeof value !== "string" && typeof value !== "number") return null;
   if (typeof value === "number" && !Number.isFinite(value)) return null;
   const raw = String(value).trim();
-  const match = raw.match(/^([+-]?)(\\d*)(?:\\.(\\d*))?(?:[eE]([+-]?\\d+))?$/);
+  const match = raw.match(/^([+-]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/);
   if (!match || (!match[2] && !match[3])) return null;
   const exponent = Number(match[4] || 0);
   if (!Number.isInteger(exponent) || Math.abs(exponent) > 30) return null;
@@ -61,11 +61,16 @@ function normalizedString(hit) {
 }
 
 function nonZeroOrInvalid(roots, aliases) {
-  const hit = findValue(roots, aliases);
-  if (!hit.found) return { present: false, nonZero: false, invalid: false, field: null };
-  const amount = parseDecimal(hit.value);
-  if (!amount || amount.n < 0n) return { present: true, nonZero: false, invalid: true, field: hit.field };
-  return { present: true, nonZero: amount.n !== 0n, invalid: false, field: hit.field };
+  let present = false;
+  for (const alias of aliases) {
+    const hit = findValue(roots, [alias]);
+    if (!hit.found) continue;
+    present = true;
+    const amount = parseDecimal(hit.value);
+    if (!amount || amount.n < 0n) return { present, nonZero: false, invalid: true, field: hit.field };
+    if (amount.n !== 0n) return { present, nonZero: true, invalid: false, field: hit.field };
+  }
+  return { present, nonZero: false, invalid: false, field: null };
 }
 
 function unknown(reason, diagnostics = {}) {
