@@ -14,6 +14,8 @@ assert.match(live, /^permissions:\s*\n\s+contents:\s+read\b/m,
   "live workflow GITHUB_TOKEN permissions must be explicitly read-only");
 assert.match(live, /concurrency:[\s\S]*?cancel-in-progress:\s*false/,
   "the live trading workflow must never cancel an active create/verify sequence");
+assert.match(live, /persist-credentials:\s*false/,
+  "live checkout must not persist a GITHUB_TOKEN credential");
 assert.doesNotMatch(live, /actions\/upload-artifact|cat run-result\.txt|Upload run result/i,
   "full account-specific live output must not be uploaded or printed in public logs");
 assert.doesNotMatch(live, /adaptive-row-fallback|--patch/,
