@@ -137,7 +137,43 @@ Important invariants introduced by that review:
 
 The red-team pass did not configure branch protection. The repository rulesets endpoint returned an empty list, while the connected integration was denied access to the legacy branch-protection endpoint; the exact protection state therefore remains unverified and is owner-side work. Also review action SHA pinning and Pionex secret/environment restrictions as described in `SECURITY_REVIEW.md`.
 
-## 8. Updating this document
+## 8. Funding input, product category, margin, and PnL denomination are independent
+
+A Futures Grid order can expose several currency concepts that must never be collapsed into one:
+
+- **Product / contract category:** use the explicit `cateType` / `cate_type` when present. `FUTURE_GRID_COIN_MARGINED` identifies the Coin-M product. Do not infer the contract category from the original deposit coin alone.
+- **Market quote currency:** the right-hand currency in the pair. For `ETH/BTC`, the quote currency is BTC.
+- **Funding input currency:** `investCoin` / `uiInvestCoin` identifies whether the user's investment input is USDT or the market quote asset. A Coin-M ETH/BTC order may be funded in USDT and automatically converted by Pionex.
+- **Quote-denominated investment amount:** Pionex's Futures Grid `quoteInvestment` / `checkParams.quote_investment` is the amount in the market's quote currency. The current CheckFuturesGridParamsOrderData schema exposes `quote_investment` and `extra_margin`; it does not define create-only `invest_coin`, `investment_from`, or `cate_type` fields.
+- **Settlement / PnL denomination:** `closeSellModel=TO_QUOTE` returns quote currency and must be compared with quote-denominated principal; `TO_USDT` returns USDT and must be compared with USDT-denominated principal.
+
+### Required handling
+
+1. Read and preserve `cateType`, `investCoin`, and `uiInvestCoin` independently. If explicit aliases conflict or the investment coin is unsupported, skip safely with a diagnostic.
+2. Read available/free balance in the template's funding input currency, not automatically in the market quote currency.
+3. When the funding input is already the market quote asset, quote capital equals the free input balance.
+4. When a Coin-M grid is funded in USDT but its quote is BTC (such as ETH/BTC), retrieve a fresh public Pionex spot `BTC_USDT` ticker and calculate quote capital as `USDT free balance / BTC_USDT price`. This is a sizing conversion only; do not place a trade or manually convert funds.
+5. Send the quote-denominated amount as `quoteInvestment` / `quote_investment`. On the create request, preserve `investCoin=USDT` and `cateType=FUTURE_GRID_COIN_MARGINED` so Pionex performs its supported funding conversion. Do not send unsupported funding fields to checkParams.
+6. If the required live quote/USDT reference is absent, malformed, mismatched, or stale, fail closed. Do not fall back to a historical `openQuotePrice`, a prior bot's close price, a perpetual mark, or an assumed 1:1 conversion.
+7. For settlement, compare `unlockQuoteAmount` against `quoteInvestment` for `TO_QUOTE`; compare `unlockUsdtAmount` against `usdtInvestment` for `TO_USDT`. When both quote and USDT investment amounts are present for a non-USDT quote, reconcile them using `usdtInvestment ≈ quoteInvestment × openQuotePrice`; never compare their raw numeric values across different currencies.
+8. Keep the distinction in logs and tests: `fundingCurrency`, `availableFundingBalance`, `quoteInvestment`, `quoteToUsdtPrice`, `cateType`, and settlement currency should be explicit and separately labelled.
+
+### Regression requirements
+
+Keep fixtures for:
+- USDT-funded Coin-M ETH/BTC with `investCoin=USDT`, `cateType=FUTURE_GRID_COIN_MARGINED`, BTC quote principal, USDT equivalent principal, and `openQuotePrice);
+- coin-funded ETH/BTC with `investCoin=BTC);
+- USDT-margined USDT-quoted futures;
+- `TO_QUOTE` and `TO_USDT` settlement modes;
+- missing, stale, malformed, or mismatched quote/USDT reference data;
+- conflicting funding-currency aliases;
+- available/free balance versus total balance;
+- validation payload containing only documented checkParams fields;
+- create payload preserving the intended funding currency and product category.
+
+Use official Pionex API schemas and current bot-skill documentation as the primary source for parameter semantics. Community examples are supporting evidence only. No regression test may call a real create/cancel/adjust endpoint or execute an exchange conversion.
+
+## 9. Updating this document
 
 Add a learning only when supported by current code, a reproducible test, a workflow run, or a clearly identified user-provided incident record. Include:
 
