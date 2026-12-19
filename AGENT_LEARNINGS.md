@@ -161,8 +161,8 @@ A Futures Grid order can expose several currency concepts that must never be col
 ### Regression requirements
 
 Keep fixtures for:
-- USDT-funded Coin-M ETH/BTC with `investCoin=USDT`, `cateType=FUTURE_GRID_COIN_MARGINED`, BTC quote principal, USDT equivalent principal, and `openQuotePrice);
-- coin-funded ETH/BTC with `investCoin=BTC);
+- USDT-funded Coin-M ETH/BTC with `investCoin=USDT`, `cateType=FUTURE_GRID_COIN_MARGINED`, BTC quote principal, USDT equivalent principal, and `openQuotePrice`;
+- coin-funded ETH/BTC with `investCoin=BTC`;
 - USDT-margined USDT-quoted futures;
 - `TO_QUOTE` and `TO_USDT` settlement modes;
 - missing, stale, malformed, or mismatched quote/USDT reference data;
