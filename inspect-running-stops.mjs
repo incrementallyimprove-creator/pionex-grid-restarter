@@ -92,6 +92,15 @@ if (running.hasMore) {
   throw new Error("Running-order pagination was incomplete; refusing to claim audit coverage");
 }
 
+const audit = {
+  runningOrders: running.orders.length,
+  detailRequests: 0,
+  takeProfitConfigured: 0,
+  stopLossConfigured: 0,
+  bothStopsConfigured: 0,
+  incompleteStopConfiguration: 0,
+};
+
 for (const listedOrder of running.orders) {
   if (!listedOrder?.buOrderId) {
     throw new Error("Running order had no buOrderId; refusing incomplete stop audit");
@@ -101,21 +110,25 @@ for (const listedOrder of running.orders) {
     "buOrderId=" + encodeURIComponent(listedOrder.buOrderId),
   );
   const data = extractBuOrderData(response);
-  const summary = {
-    buOrderId: listedOrder.buOrderId,
-    pair: String(listedOrder.base || "") + "_" + String(listedOrder.quote || ""),
-    listedStatus: listedOrder.status || null,
-    detailStatus: data.status || response?.data?.status || response?.status || null,
-    lossStopTypePresent: Object.prototype.hasOwnProperty.call(data, "lossStopType"),
-    lossStopType: data.lossStopType ?? null,
-    lossStop: data.lossStop ?? null,
-    profitStopTypePresent: Object.prototype.hasOwnProperty.call(data, "profitStopType"),
-    profitStopType: data.profitStopType ?? null,
-    profitStop: data.profitStop ?? null,
-    lossStopDelay: data.lossStopDelay ?? null,
-    profitStopDelay: data.profitStopDelay ?? null,
-    stopLossEnabled: data.stopLossEnabled ?? null,
-    stopProfitEnabled: data.stopProfitEnabled ?? null,
-  };
-  console.log(JSON.stringify({ persistedStopConfiguration: summary }, null, 2));
+  audit.detailRequests += 1;
+
+  const takeProfitConfigured =
+    data.profitStop != null && String(data.profitStop).trim() !== "" &&
+    data.profitStopType != null && String(data.profitStopType).trim() !== "";
+  const stopLossConfigured =
+    data.lossStop != null && String(data.lossStop).trim() !== "" &&
+    data.lossStopType != null && String(data.lossStopType).trim() !== "";
+
+  if (takeProfitConfigured) audit.takeProfitConfigured += 1;
+  if (stopLossConfigured) audit.stopLossConfigured += 1;
+  if (takeProfitConfigured && stopLossConfigured) audit.bothStopsConfigured += 1;
+  if (!takeProfitConfigured || !stopLossConfigured) audit.incompleteStopConfiguration += 1;
 }
+
+// Do not write order IDs, symbols, stop values or per-bot strategy details to
+// this public repository's Actions logs. Operators can run the read-only script
+// locally when they need private, per-order diagnostics.
+console.log(JSON.stringify({
+  audit: "read-only futures-grid stop configuration audit (aggregate only)",
+  ...audit,
+}, null, 2));
