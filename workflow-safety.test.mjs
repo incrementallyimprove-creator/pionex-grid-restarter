@@ -38,20 +38,25 @@ for (const [name, content] of workflowText) {
 }
 
 for (const [name, content] of workflowText) {
-  for (const match of content.matchAll(/^\\s*uses:\\s+([^\\s#]+).*$/gm)) {
-    const reference = match[1].slice(match[1].lastIndexOf("@") + 1);
+  for (const line of content.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("uses:")) continue;
+    const actionReference = trimmed.slice("uses:".length).trim().split(/\s+#/, 1)[0];
+    const separator = actionReference.lastIndexOf("@");
+    assert.ok(separator > 0, `workflow ${name} has an action without a version: ${actionReference}`);
+    const reference = actionReference.slice(separator + 1);
     assert.match(reference, /^[a-f0-9]{40}$/i,
-      `workflow ${name} must pin every external action to a full commit SHA (found ${match[1]})`);
+      `workflow ${name} must pin every external action to a full commit SHA (found ${actionReference})`);
   }
 }
 
 const securityWorkflow = workflowText.get("zizmor.yml");
 assert.ok(securityWorkflow, "an offline zizmor workflow must audit GitHub Actions changes");
-assert.match(securityWorkflow, /advanced-security:\\s*false/,
+assert.ok(securityWorkflow.includes("advanced-security: false"),
   "the public repo's zizmor workflow must not request SARIF upload permissions");
-assert.match(securityWorkflow, /online-audits:\\s*false/,
+assert.ok(securityWorkflow.includes("online-audits: false"),
   "the zizmor workflow must remain offline and credential-minimal");
-assert.match(securityWorkflow, /version:\\s*v1\\.31\\.1/,
+assert.ok(securityWorkflow.includes("version: v1.31.1"),
   "the zizmor binary version must be explicit, not latest");
 
 console.log("workflow safety policy tests ok");
