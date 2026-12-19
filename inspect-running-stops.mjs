@@ -9,6 +9,7 @@ if (!API_KEY || !API_SECRET) {
 }
 
 const MIN_GAP_MS = 220;
+const API_REQUEST_TIMEOUT_MS = 15_000;
 let lastCallAt = 0;
 
 async function waitForGap() {
@@ -39,6 +40,7 @@ async function pionex(method, path, query = "", body = "") {
       ...(body ? { "Content-Type": "application/json" } : {}),
     },
     body: body || undefined,
+    signal: AbortSignal.timeout(API_REQUEST_TIMEOUT_MS),
   });
   const rawText = await response.text();
   let payload;
