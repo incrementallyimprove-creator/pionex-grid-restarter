@@ -27,7 +27,10 @@ jobs:
         run: |
           node --check pionex-restarter.mjs
           node --check pionex-bot-orders.mjs
+          node --check settlement-accounting.mjs
       - name: Restarter self-tests
         run: node pionex-restarter.mjs --self-test
       - name: Bot-order regression tests
         run: node pionex-bot-orders.test.mjs
+      - name: Settlement accounting regression tests
+        run: node settlement-accounting.test.mjs
