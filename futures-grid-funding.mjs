@@ -116,19 +116,48 @@ export function buildCreateFundingFields(funding) {
 /** Fields for POST /futuresGrid/checkParams, with the same denomination. */
 export function buildCheckFundingFields(funding) {
   if (!funding?.valid) throw new Error("Cannot build check fields from invalid funding configuration");
-  const fields = { extra_margin: false };
-  if (funding.isCoinMargined) {
-    fields.extra_margin = false;
-    fields.investment_from = "USER";
-    fields.invest_coin = funding.investmentCurrency;
-    fields.cate_type = "FUTURE_GRID_COIN_MARGINED";
-  } else {
-    if (funding.investmentCurrencySource !== "quote-default") {
-      fields.invest_coin = funding.investmentCurrency;
-    }
-    if (funding.category) fields.cate_type = funding.category;
+  // CheckFuturesGridParamsOrderData documents extra_margin and
+  // quote_investment, but not invest_coin/cate_type/investment_from.
+  // quote_investment is always supplied in the market's quote currency.
+  return { extra_margin: false };
+}
+
+/**
+ * Convert an available funding balance into the quote-denominated
+ * quoteInvestment required by Futures Grid create/checkParams. This is a
+ * numeric sizing calculation only; Pionex still performs the actual funding
+ * conversion when create receives investCoin=USDT.
+ */
+export function convertFundingAmountToQuote(rawAmount, rawFundingCurrency, rawQuote, rawQuoteToUsdtPrice) {
+  const amount = Number(rawAmount);
+  const fundingCurrency = normalizeText(rawFundingCurrency);
+  const quote = normalizeText(rawQuote);
+  if (!Number.isFinite(amount) || amount <= 0 || !fundingCurrency || !quote) {
+    return { valid: false, reason: "funding amount or currency is invalid" };
   }
-  return fields;
+  if (fundingCurrency === quote) {
+    return { valid: true, quoteInvestment: amount, conversion: "none", quoteToUsdtPrice: null };
+  }
+  if (fundingCurrency !== "USDT") {
+    return { valid: false, reason: "only USDT-to-quote funding conversion is supported" };
+  }
+  if (quote === "USDT") {
+    return { valid: true, quoteInvestment: amount, conversion: "none", quoteToUsdtPrice: 1 };
+  }
+  const quoteToUsdtPrice = Number(rawQuoteToUsdtPrice);
+  if (!Number.isFinite(quoteToUsdtPrice) || quoteToUsdtPrice <= 0) {
+    return { valid: false, reason: "a valid live quote-to-USDT price is required" };
+  }
+  const quoteInvestment = amount / quoteToUsdtPrice;
+  if (!Number.isFinite(quoteInvestment) || quoteInvestment <= 0) {
+    return { valid: false, reason: "converted quote investment is invalid" };
+  }
+  return {
+    valid: true,
+    quoteInvestment,
+    conversion: "USDT funding balance / live quote-to-USDT price",
+    quoteToUsdtPrice,
+  };
 }
 
 /**
