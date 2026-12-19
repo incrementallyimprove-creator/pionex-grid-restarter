@@ -2137,10 +2137,14 @@ async function run() {
   const finishedResult = await fetchBotOrders(BOT_ORDER_STATUS.FINISHED, pionex);
   const finished = finishedResult.orders;
   console.log("BOT_ORDERS status=finished pages=" + finishedResult.pages + " futures_grid=" + finished.length + " hasMore=" + finishedResult.hasMore + " newestFirst=" + finishedResult.newestFirst);
-  if (finishedResult.hasMore && finishedResult.newestFirst !== true) {
-    return { message: "Finished-order list is paginated but newest-first order is unverified — skip safely" };
-  }
   if (!finished.length) return { message: "No finished futures-grid bots found (Pionex status=finished)" };
+  if (finishedResult.newestFirst !== true) {
+    return {
+      message: "Finished-order close-time ordering is missing or unverified — skip safely",
+      pages: finishedResult.pages,
+      hasMore: finishedResult.hasMore,
+    };
+  }
 
   const lastBot = finished.sort((a, b) => (b.closeTime || 0) - (a.closeTime || 0))[0];
   const { base, quote } = lastBot;
