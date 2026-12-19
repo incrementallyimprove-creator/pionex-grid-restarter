@@ -37,4 +37,21 @@ for (const [name, content] of workflowText) {
     `workflow ${name} must not push code directly to a branch`);
 }
 
+for (const [name, content] of workflowText) {
+  for (const match of content.matchAll(/^\\s*uses:\\s+([^\\s#]+).*$/gm)) {
+    const reference = match[1].slice(match[1].lastIndexOf("@") + 1);
+    assert.match(reference, /^[a-f0-9]{40}$/i,
+      `workflow ${name} must pin every external action to a full commit SHA (found ${match[1]})`);
+  }
+}
+
+const securityWorkflow = workflowText.get("zizmor.yml");
+assert.ok(securityWorkflow, "an offline zizmor workflow must audit GitHub Actions changes");
+assert.match(securityWorkflow, /advanced-security:\\s*false/,
+  "the public repo's zizmor workflow must not request SARIF upload permissions");
+assert.match(securityWorkflow, /online-audits:\\s*false/,
+  "the zizmor workflow must remain offline and credential-minimal");
+assert.match(securityWorkflow, /version:\\s*v1\\.31\\.1/,
+  "the zizmor binary version must be explicit, not latest");
+
 console.log("workflow safety policy tests ok");
