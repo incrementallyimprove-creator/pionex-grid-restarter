@@ -159,3 +159,81 @@ r = evaluateSettlement(q({ investOutTriggers: [{ reduceNum: 1 }] }), {});
 assert.equal(r.status, "unknown", "investment reductions must be reconciled before settlement is trusted");
 r = evaluateSettlement(q({ bonusFeeRatio: "0.2" }), {});
 assert.equal(r.status, "unknown", "bonus fee ratios must not be silently ignored");
+
+
+// A zero profit-sharing ratio is acceptable only when sharedProfit is
+// explicitly present and exactly zero. Passing this guard only allows the
+// normal returned-capital comparison to run; it does not itself pass profit.
+r = evaluateSettlement(q({ shareRatio: "0", sharedProfit: "0" }), {});
+assert.equal(r.status, "profit", "explicit zero share ratio plus explicit zero shared profit should permit settlement evaluation");
+assert.equal(r.passed, true);
+assert.equal(r.returnAmount, 0.00164);
+assert.equal(r.investedAmount, 0.0016);
+
+r = evaluateSettlement(q({ shareRatio: "0", sharedProfit: "0", unlockQuoteAmount: "0.0016" }), {});
+assert.equal(r.status, "not_profitable", "zero/zero sharing fields must not turn break-even settlement into profit");
+
+r = evaluateSettlement(q({ shareRatio: "0" }), {});
+assert.equal(r.status, "unknown", "zero share ratio with missing sharedProfit must fail closed");
+assert.match(r.reason, /requires an explicit zero shared-profit amount/);
+
+r = evaluateSettlement(q({ shareRatio: "0", sharedProfit: "0.0000000001" }), {});
+assert.equal(r.status, "unknown", "non-zero sharedProfit must remain a blocker");
+
+r = evaluateSettlement(q({ shareRatio: "0", sharedProfit: "not-a-number" }), {});
+assert.equal(r.status, "unknown", "malformed sharedProfit must remain a blocker");
+
+r = evaluateSettlement(q({ shareRatio: "0", sharedProfit: "-0.0001" }), {});
+assert.equal(r.status, "unknown", "negative sharedProfit must remain a blocker");
+
+r = evaluateSettlement(q({ shareRatio: "0", sharedProfit: "0" }), {
+  buOrderData: { sharedProfit: "0.0001" },
+});
+assert.equal(r.status, "unknown", "conflicting sharedProfit values across payload envelopes must fail closed");
+
+r = evaluateSettlement(q({ shareRatio: "0" }), {
+  buOrderData: { shared_profit: "0" },
+});
+assert.equal(r.status, "profit", "an explicit zero shared_profit alias in nested order detail is valid evidence");
+
+r = evaluateSettlement(q({ shareRatio: "0", sharedProfit: "0" }), {
+  buOrderData: { shareRatio: "1" },
+});
+assert.equal(r.status, "unknown", "conflicting share ratios across payload envelopes must fail closed");
+
+r = evaluateSettlement(q({ shareRatio: "0.5", sharedProfit: "0" }), {});
+assert.equal(r.status, "unknown", "unsupported fractional sharing ratios must fail closed");
+
+r = evaluateSettlement(q({ shareRatio: "malformed", sharedProfit: "0" }), {});
+assert.equal(r.status, "unknown", "malformed sharing ratios must fail closed");
+
+r = evaluateSettlement(q({ shareRatio: "-0.1", sharedProfit: "0" }), {});
+assert.equal(r.status, "unknown", "negative sharing ratios must fail closed");
+
+r = evaluateSettlement(q({ shareRatio: "1" }), {});
+assert.equal(r.status, "profit", "existing explicit 1.0 ratio behavior must remain unchanged when sharedProfit is omitted");
+
+r = evaluateSettlement(q({ shareRatio: "1", sharedProfit: "0" }), {});
+assert.equal(r.status, "profit", "explicit 1.0 ratio plus explicit zero sharedProfit remains accepted");
+
+r = evaluateSettlement(q({ shareRatio: 0, sharedProfit: 0 }), {});
+assert.equal(r.status, "profit", "numeric zero sharing fields must be handled the same as string values");
+
+r = evaluateSettlement(q({ shareRatio: "0", share_ratio: "0", sharedProfit: "0", shared_profit: "0" }), {});
+assert.equal(r.status, "profit", "consistent duplicate API aliases must remain acceptable");
+
+const zeroShareDecision = decideProfitability(
+  { profit: null, tpClose: false, slClose: false, netPnlVerified: false },
+  evaluateSettlement(q({ shareRatio: "0", sharedProfit: "0" }), {}),
+);
+assert.equal(zeroShareDecision.passed, true, "verified positive settlement must now pass even when aggregate net PnL is unavailable");
+assert.equal(zeroShareDecision.status, "settlement_return_exceeds_invested");
+
+const zeroShareHardLossDecision = decideProfitability(
+  { profit: null, tpClose: false, slClose: true, profitabilityPassed: false, profitabilityReason: "loss_stop" },
+  evaluateSettlement(q({ shareRatio: "0", sharedProfit: "0" }), {}),
+);
+assert.equal(zeroShareHardLossDecision.passed, false, "stop-loss evidence must still veto a positive settlement result");
+assert.equal(zeroShareHardLossDecision.status, "hard_loss_veto");
+
+console.log("profit-sharing ratio regression tests ok");
