@@ -1,0 +1,112 @@
+# Red-team security review — 2026-12-19
+
+## Executive summary
+
+A source-and-workflow review of the public Pionex futures-grid restarter identified several high-impact failure modes around live-run cancellation, non-idempotent create retries, stale market data, incomplete order evidence, strategy-default substitution, balance classification, workflow supply chain, and public CI output.
+
+This review branch hardens the code and CI where the behavior could be changed and regression-tested safely. No Pionex credentials were read, no trading endpoint was called, and no bot was created, modified, cancelled, or inspected during this review. The only external operations were read-only GitHub repository metadata/file reads and branch/commit/PR operations.
+
+**Important:** this is a code/workflow red-team review, not a penetration test of Pionex, GitHub account security, or exchange-side behavior. No live trade execution or production API test was performed.
+
+## Scope and method
+
+Reviewed the current main-branch source, unit/self-tests, workflow definitions, repository metadata and recent CI configuration. Threat-modelled:
+
+- non-idempotent exchange mutations and ambiguous HTTP outcomes;
+- order-type and close-time selection, pagination, and detail completeness;
+- settlement and profitability evidence;
+- free capital, market data and strategy parameter provenance;
+- concurrency, live workflow permissions, direct-push paths and public artifacts;
+- third-party Actions references and agent change discipline.
+
+Findings were confirmed against current repository code and workflow YAML. Where an exchange contract or live behavior was not independently verified, it is listed as a residual question rather than treated as fact.
+
+## Findings and remediation
+
+| ID | Severity | Finding | Change in this branch |
+| --- | --- | --- | --- |
+| RT-01 | Critical operational risk | The LIVE workflow used cancel-in-progress=true. A later dispatch could cancel a job during create/verification and leave an uncertain exchange-side outcome. | Set live concurrency to cancel-in-progress=false; queued/replaced pending dispatches cannot interrupt the active create/verify path. |
+| RT-02 | High | A transient error from the non-idempotent create POST was retried up to three times. If the exchange accepted the first request but its response was lost, retries could create duplicate bots. | Removed automatic create retries. An HTTP/network/timeout ambiguity now returns CREATE OUTCOME UNKNOWN, exits unsuccessfully, and requires read-only order reconciliation before any later retry. |
+| RT-03 | High | The finished-order detail loader swallowed API failures and used list-summary data as a fallback. That could hide detail-only stop-loss/liquidation or settlement fields. | Require successfully fetched authoritative order detail. Missing ID, failed response, invalid detail shape or mismatched detail ID fails closed. |
+| RT-04 | High | Live ticker failures fell back to the completed bot's historical close/open price, which is not a current market price. | Removed historical price fallbacks. If no live ticker is available, the restarter skips creation. |
+| RT-05 | High | Missing template row/grid type/trend/leverage values silently became guessed defaults (60 rows, geometric, no-trend, 20x). That can create a materially different strategy from the profitable template. | Added explicit template-setting validation. Missing, unsupported or invalid strategy-defining values now skip creation. |
+| RT-06 | High | freeQuoteFromBalances could treat total balance as spendable when explicit free/available capital was missing. Locked funds could therefore be mistaken for investable funds. | Only explicit free or available fields count as available capital. |
+| RT-07 | High | A second running bot could appear after the initial running-bot check while balances, prices and parameters were being prepared. | Added a second read-only running-order check immediately before create; any running bot or incomplete running-order page blocks create. |
+| RT-08 | Medium | Missing buOrderType was treated as futures_grid, and finished-order ordering could substitute createTime for closeTime. | Unknown type metadata now fails closed; only explicit futures-grid entries are selected. Finished-order template selection requires valid newest-first close-time evidence. |
+| RT-09 | Medium | API requests had no hard timeout, so a job could stall until the workflow timeout/cancellation boundary. | Added explicit request timeouts to restarter, HV gate and read-only stop audit requests. |
+| RT-10 | High | Three dispatchable/legacy workflows duplicated the live execution path or committed trading-code edits directly to main with contents: write and git push. | Removed the duplicate live/reference workflow and both direct-push hotfix workflows. Trading changes should flow through branches, PRs and CI. |
+| RT-11 | High | The public LIVE workflow printed the full JSON run output and uploaded detailed run artifacts containing account-specific balances, bot identifiers and settlement/PnL values. | Removed full-output printing and artifact uploads; only a redacted status message remains in logs and summaries. Existing historical public logs/artifacts may remain available until GitHub expires or removes them. |
+| RT-12 | Medium | Main had no explicit token permission declaration, and the remaining Actions were pinned only to mutable major-version tags. | Added least-privilege read-only token permissions, pinned the active Actions to verified full commit SHAs, added weekly Dependabot Actions updates, and added an offline zizmor workflow. |
+| RT-13 | Medium | A separate runtime script modified pionex-restarter.mjs during live execution. CI and the committed source were not guaranteed to be the exact same program. | Removed runtime source patching from live and regression workflows and deleted the patch script. Production now runs the committed source tested by CI. |
+
+## Other controls preserved
+
+The red-team changes do not weaken the existing financial eligibility design:
+
+- settlement still compares the close-mode-specific returned funds with user-funded principal on a same-currency basis;
+- exact decimal arithmetic is retained;
+- the zero profit-sharing ratio remains eligible only when explicit shared profit is zero;
+- bonus, additional margin, withdrawn/exited profit and unreconciled capital-trigger blockers remain;
+- stop-loss/liquidation evidence remains an unconditional veto;
+- confirmed take-profit behavior remains subordinate to the hard-loss veto;
+- template TP/SL values and types remain paired and are verified after creation;
+- the high-volatility gate remains a prerequisite.
+
+The HV gate was additionally hardened to reject non-finite thresholds, missing/stale latest candles, invalid closes, out-of-order timestamps and excessive one-minute candle gaps.
+
+## Automated checks added or expanded
+
+The branch updates the tests-only workflow to run:
+
+- JavaScript syntax checks for the trading, order, settlement, HV, audit and workflow-policy scripts;
+- restarter self-tests;
+- bot-order pagination and selection regression tests;
+- settlement accounting regression tests;
+- workflow safety policy tests enforcing read-only workflow permissions, non-cancelling live concurrency, absence of legacy workflows/direct pushes, no public full-output artifact, committed-source parity and immutable 40-character action pins.
+
+A separate zizmor workflow runs offline, with its action pinned by SHA and scanner version fixed. It is intended to identify workflow-level risks not covered by the repository's focused policy test.
+
+## Residual risks requiring owner action
+
+### 1. Protect main and require reviews/status checks
+
+The main branch was observed with branch protection disabled. This review cannot configure repository-level protection through the available GitHub interface.
+
+Recommended settings:
+
+- require pull requests before merging;
+- require at least one approval (or a deliberate owner-controlled exception for emergency response);
+- require the tests-only workflow and zizmor status checks;
+- dismiss stale approvals after new commits;
+- require conversation resolution;
+- block force pushes and branch deletion;
+- restrict who can push directly to main.
+
+GitHub documents branch protection and required status checks here:
+https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches
+
+### 2. Restrict Pionex secrets
+
+Move Pionex credentials to a protected GitHub Environment restricted to the main branch and the LIVE workflow. Review who can edit Actions workflows/secrets, disable unnecessary pull-request secret access, use the narrowest available API key permissions, and apply exchange IP restrictions where supported. This review did not read or modify secrets and cannot verify their scopes.
+
+### 3. Cross-run create ambiguity
+
+Removing retries and adding a final running-order check prevents the most direct duplicate-create path. It cannot fully eliminate the race where Pionex accepts a create request but the response is lost and the newly created bot is not yet visible in the running-order list at the next external dispatch. A durable, non-sensitive create-intent/idempotency latch or an exchange-supported idempotency key would be needed to close that residual window completely. Do not retry an ambiguous create merely because one immediate order-list read is empty.
+
+### 4. Public repository visibility and historical exposure
+
+The current LIVE output no longer publishes full settlement/account/account-position detail. This cannot retroactively erase data already written to public Actions logs or artifacts. Review existing artifacts and run logs and make the repository private if account-related output should not be publicly discoverable.
+
+### 5. Action/runtime supply chain
+
+Current active workflow action references have been SHA-pinned and Dependabot is configured to propose updates. Review Dependabot PRs rather than auto-merging them; verify action provenance/release notes and re-run workflow security checks on each update. The zizmor scanner is an additional signal, not a guarantee of safety.
+
+### 6. Pionex API semantics
+
+The code-level review cannot prove the exchange's consistency delay, whether the order-list endpoint exposes every newly accepted order immediately, or whether every close-mode/settlement field has the assumed semantics for all margin modes. Those require official API confirmation or controlled, read-only exchange observations. Until verified, the code should remain fail-closed.
+
+## Safe verification boundary
+
+The only workflow suitable for routine PR verification is .github/workflows/tests.yml. The zizmor.yml, hv-regression.yml and stop-config-audit.yml workflows are intended for static or read-only audit tasks. The canonical .github/workflows/main.yml is LIVE and must never be manually dispatched for testing.
+
+No trading workflow was dispatched as part of this red-team review.
