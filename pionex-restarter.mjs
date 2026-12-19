@@ -8,7 +8,8 @@ import { evaluateSettlement } from "./settlement-accounting.mjs";
 //   2) restart when either:
 //        - a take-profit close is confirmed and no stop-loss/liquidation
 //          evidence exists (ROI does not override this close classification), OR
-//        - a non-TP close has positive, complete, reconciled net PnL.
+//        - a non-TP close has a positive, complete settlement return compared
+//          with invested capital; reconciled net PnL is fallback evidence only.
 //      Stop-loss / liquidation are hard vetoes. Grid Profit and realized-only
 //      fields alone are insufficient for non-TP closes.
 //   3) full free quote balance
@@ -2011,7 +2012,9 @@ async function run() {
           ? { passed: false, status: "settlement_return_not_above_invested", reason: settlement.reason }
           : extracted.netPnlVerified === true && profit != null && profit > 0
             ? { passed: true, status: "verified_positive_net_pnl", reason: "positive complete and reconciled net PnL; settlement comparison unavailable" }
-            : { passed: false, status: "unknown_or_not_profitable", reason: extracted.reason || settlement.reason || "no authoritative profitability evidence" };
+            : extracted.netPnlVerified === true && profit != null
+              ? { passed: false, status: "verified_non_positive_net_pnl", reason: "complete and reconciled net PnL is not positive; settlement comparison unavailable" }
+              : { passed: false, status: "unknown_or_not_profitable", reason: extracted.reason || settlement.reason || "no authoritative profitability evidence" };
 
   if (!profitabilityDecision.passed) {
     return {
