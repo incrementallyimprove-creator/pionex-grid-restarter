@@ -472,6 +472,33 @@ function firstNamedDeep(roots, aliases) {
   return { name: null, n: null, raw: null };
 }
 
+/** Find a non-empty text/status field in nested response objects. */
+function firstTextNamedDeep(roots, aliases) {
+  const wanted = new Set(aliases.map((key) => String(key).toLowerCase()));
+  for (const [prefix, root] of roots) {
+    if (!root || typeof root !== "object") continue;
+    const queue = [{ value: root, path: prefix, depth: 0 }];
+    const seen = new Set();
+    let visited = 0;
+    for (let i = 0; i < queue.length && visited < 3000; i++) {
+      const current = queue[i];
+      if (!current.value || typeof current.value !== "object" || seen.has(current.value)) continue;
+      seen.add(current.value);
+      visited++;
+      for (const [key, value] of Object.entries(current.value)) {
+        const path = current.path ? current.path + "." + key : key;
+        if (wanted.has(String(key).toLowerCase()) && value != null && String(value).trim() !== "") {
+          return { name: path, raw: value };
+        }
+        if (value && typeof value === "object" && current.depth < 6) {
+          queue.push({ value, path, depth: current.depth + 1 });
+        }
+      }
+    }
+  }
+  return { name: null, raw: null };
+}
+
 /** Find explicit true flags in nested API response objects. */
 function firstTrueNamedDeep(roots, aliases) {
   const wanted = new Set(aliases.map((key) => String(key).toLowerCase()));
@@ -649,7 +676,7 @@ function isTakeProfitClose(bot, d) {
 
 /** Hard-loss close: stop-loss or forced liquidation. Never copy, even if a stale total looks green. */
 function isStopLossClose(bot, d) {
-  const riskStatus = firstNamedDeep(
+  const riskStatus = firstTextNamedDeep(
     [["data", d], ["bot", bot]],
     ["riskStatus", "risk_status"],
   );
@@ -820,7 +847,7 @@ function extractProfit(bot, d) {
       bot?.reasonBy, bot?.reason_by,
     ].map((value) => String(value || "").toLowerCase());
     const liquidationReason = reasonValues.some((value) => value.includes("liquidation"));
-    const riskStatusHit = firstNamedDeep(
+    const riskStatusHit = firstTextNamedDeep(
       [["data", d], ["bot", bot]],
       ["riskStatus", "risk_status"],
     );
