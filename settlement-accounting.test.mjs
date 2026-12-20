@@ -270,13 +270,16 @@ r = evaluateSettlement(q({ quoteInvestment: "0.0017" }), {
 });
 assert.equal(r.status, "unknown", "conflicting capital baselines must fail closed");
 r = evaluateSettlement(q({ closeSellModel: "TO_USDT", unlockUsdtAmount: "3.4", usdtInvestment: "3.2", openQuotePrice: "2100" }), {});
-assert.equal(r.status, "unknown", "USDT principal must reconcile with the documented quote conversion");
+assert.equal(r.status, "profit", "TO_USDT must compare returned USDT with the same-currency USDT principal without relying on an average-price cross-check");
+assert.equal(r.investedAmount, 3.2);
+assert.equal(r.investmentField, "usdtInvestment");
 
 r = evaluateSettlement(q({ closeSellModel: "TO_QUOTE", quote: "USDT", investCoin: "USDT", quoteInvestment: "3.2", usdtInvestment: "3.1", unlockQuoteAmount: "3.3" }), {});
 assert.equal(r.status, "unknown", "USDT quote investment fields must reconcile");
-r = evaluateSettlement(q({ closeSellModel: "TO_QUOTE", investCoin: "USDT", quoteInvestment: "3.2", usdtInvestment: "3.1", openQuotePrice: "2000", unlockQuoteAmount: "0.0017" }), {});
-assert.equal(r.status, "unknown", "genuinely inconsistent quote and USDT principal amounts must remain unverified");
-assert.match(r.reason, /usdtInvestment conflicts with quoteInvestment × openQuotePrice/);
+r = evaluateSettlement(q({ closeSellModel: "TO_QUOTE", investCoin: "USDT", quoteInvestment: "0.0016", usdtInvestment: "3.1", openQuotePrice: "2000", unlockQuoteAmount: "0.0017" }), {});
+assert.equal(r.status, "profit", "TO_QUOTE must trust the same-currency quoteInvestment even when the average-price USDT cross-check differs");
+assert.equal(r.investedAmount, 0.0016);
+assert.equal(r.investmentField, "quoteInvestment");
 
 r = evaluateSettlement(q({ investOutTriggers: [{ reduceNum: 1 }] }), {});
 assert.equal(r.status, "unknown", "investment reductions must be reconciled before settlement is trusted");
