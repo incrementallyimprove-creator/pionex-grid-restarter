@@ -33,26 +33,26 @@ assert.equal(r.investedAmount, 3.2);
 r = evaluateSettlement(q({
   closeSellModel: "TO_QUOTE",
   investCoin: "USDT",
-  quoteInvestment: "0.0016",
-  usdtInvestment: "3.2",
-  openQuotePrice: "2000",
-  unlockQuoteAmount: "0.0017",
-}), {});
-assert.equal(r.status, "profit", "USDT-funded coin-margined grid must reconcile quote and USDT principal via openQuotePrice");
-assert.equal(r.investedAmount, 0.0016, "TO_QUOTE return must be compared with quote-denominated principal");
-assert.equal(r.investmentField, "quoteInvestment");
-assert.equal(r.conversion, "quoteInvestment validated against usdtInvestment via openQuotePrice");
-
-r = evaluateSettlement(q({
-  closeSellModel: "TO_QUOTE",
-  investCoin: "USDT",
-  quoteInvestment: "0.0016",
+  quoteInvestment: "3.2",
   usdtInvestment: "3.3",
   openQuotePrice: "2000",
   unlockQuoteAmount: "0.0017",
 }), {});
-assert.equal(r.status, "unknown", "different currency amounts that fail the documented conversion must remain unknown");
-assert.match(r.reason, /usdtInvestment conflicts with quoteInvestment/);
+assert.equal(r.status, "profit", "USDT-funded coin-margined grid must not compare the two API investment fields as raw equal values");
+assert.equal(r.investedAmount, 0.00165, "TO_QUOTE must convert the preferred USDT principal using openQuotePrice");
+assert.equal(r.investmentField, "usdtInvestment");
+assert.equal(r.conversion, "USDT investment / openQuotePrice");
+
+r = evaluateSettlement(q({
+  closeSellModel: "TO_QUOTE",
+  investCoin: "USDT",
+  quoteInvestment: "3.2",
+  usdtInvestment: "3.3",
+  openQuotePrice: "0",
+  unlockQuoteAmount: "0.0017",
+}), {});
+assert.equal(r.status, "unknown", "USDT-funded quote conversion must still fail closed when openQuotePrice is zero");
+assert.match(r.reason, /valid openQuotePrice/);
 
 r = evaluateSettlement(q({
   closeSellModel: "TO_QUOTE",
