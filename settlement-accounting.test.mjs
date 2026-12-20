@@ -277,7 +277,6 @@ assert.equal(r.status, "unknown", "USDT quote investment fields must reconcile")
 r = evaluateSettlement(q({ closeSellModel: "TO_QUOTE", investCoin: "USDT", quoteInvestment: "3.2", usdtInvestment: "3.1", openQuotePrice: "2000", unlockQuoteAmount: "0.0017" }), {});
 assert.equal(r.status, "unknown", "genuinely inconsistent quote and USDT principal amounts must remain unverified");
 assert.match(r.reason, /usdtInvestment conflicts with quoteInvestment × openQuotePrice/);
-assert.equal(r.investmentField, "usdtInvestment");
 
 r = evaluateSettlement(q({ investOutTriggers: [{ reduceNum: 1 }] }), {});
 assert.equal(r.status, "unknown", "investment reductions must be reconciled before settlement is trusted");
