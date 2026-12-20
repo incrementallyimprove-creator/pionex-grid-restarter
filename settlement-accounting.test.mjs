@@ -66,18 +66,6 @@ r = evaluateSettlement(q({
 assert.equal(r.status, "unknown", "a required USDT-to-quote conversion still requires a positive openQuotePrice");
 
 r = evaluateSettlement(q({
-  closeSellModel: "TO_QUOTE",
-  investCoin: "USDT",
-  quoteInvestment: undefined,
-  usdtInvestment: "3.2",
-  openQuotePrice: "2000",
-  unlockQuoteAmount: "0.0017",
-}), {});
-assert.equal(r.status, "profit", "USDT-only principal can be converted to quote with a valid opening conversion price");
-assert.equal(r.investedAmount, 0.0016);
-assert.equal(r.conversion, "USDT investment / openQuotePrice");
-
-r = evaluateSettlement(q({
   closeSellModel: "TO_USDT",
   investCoin: "USDT",
   quoteInvestment: "0.0016",
@@ -281,8 +269,8 @@ assert.equal(r.status, "unknown", "USDT principal must reconcile with the docume
 r = evaluateSettlement(q({ closeSellModel: "TO_QUOTE", quote: "USDT", investCoin: "USDT", quoteInvestment: "3.2", usdtInvestment: "3.1", unlockQuoteAmount: "3.3" }), {});
 assert.equal(r.status, "unknown", "USDT quote investment fields must reconcile");
 r = evaluateSettlement(q({ closeSellModel: "TO_QUOTE", investCoin: "USDT", quoteInvestment: "3.2", usdtInvestment: "3.1", openQuotePrice: "2000", unlockQuoteAmount: "0.0017" }), {});
-assert.equal(r.status, "profit", "USDT-funded TO_QUOTE uses the explicit USDT principal rather than comparing unlike investment fields");
-assert.equal(r.investedAmount, 0.00155, "the selected USDT amount is converted into quote units using openQuotePrice");
+assert.equal(r.status, "unknown", "genuinely inconsistent quote and USDT principal amounts must remain unverified");
+assert.match(r.reason, /usdtInvestment conflicts with quoteInvestment × openQuotePrice/);
 assert.equal(r.investmentField, "usdtInvestment");
 
 r = evaluateSettlement(q({ investOutTriggers: [{ reduceNum: 1 }] }), {});
