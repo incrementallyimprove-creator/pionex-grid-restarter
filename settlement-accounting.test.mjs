@@ -129,10 +129,29 @@ gate = decision(
 assert.equal(gate.passed, false, "break-even fallback is not positive profitability");
 
 gate = decision(
-  { profit: null, netPnlVerified: false, reason: "incomplete PnL" },
-  { status: "unknown", reason: "missing settlement fields" },
+  { profit: null, netPnlVerified: false, reason: "authoritative net PnL unavailable" },
+  { status: "unknown", reason: "selected close-mode return field is missing" },
 );
 assert.equal(gate.passed, false, "incomplete settlement and PnL evidence must fail closed");
+assert.equal(
+  gate.reason,
+  "selected close-mode return field is missing",
+  "the primary settlement-path blocker must be surfaced before the secondary PnL fallback reason",
+);
+
+gate = decision(
+  { profit: null, netPnlVerified: false, reason: "PnL is unavailable" },
+  { status: "unknown", reason: "shareRatio is ambiguous" },
+);
+assert.equal(gate.reason, "shareRatio is ambiguous",
+  "specific settlement accounting blockers must not be masked by a generic PnL diagnostic");
+
+gate = decision(
+  { profit: null, netPnlVerified: false, reason: "PnL is unavailable" },
+  { status: "unknown" },
+);
+assert.equal(gate.reason, "PnL is unavailable",
+  "use the PnL fallback reason only when settlement supplies no diagnostic");
 
 r = evaluateSettlement(
   { quote: "ETH" },

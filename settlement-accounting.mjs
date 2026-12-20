@@ -398,7 +398,10 @@ export function decideProfitability(extracted, settlement) {
   return {
     passed: false,
     status: "unknown_or_not_profitable",
-    reason: extracted?.reason || settlement?.reason || "no authoritative profitability evidence",
+    // The settlement comparison is the primary capital-return test. When it
+    // is UNKNOWN, surface its precise blocker before the secondary PnL fallback
+    // diagnostic; otherwise the fallback reason can mask the actual failure.
+    reason: settlement?.reason || extracted?.reason || "no authoritative profitability evidence",
   };
 }
 
