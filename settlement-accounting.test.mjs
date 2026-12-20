@@ -117,6 +117,13 @@ assert.equal(r.apiInvestmentCurrency, "BTC");
 assert.equal(r.frontendRecordedInvestmentCurrency, "USDT");
 assert.equal(r.contractCategory, "FUTURE_GRID_COIN_MARGINED");
 
+r = evaluateSettlement(
+  { investmentFrom: "USER", investCoin: "USDT", quoteInvestment: "100", usdtInvestment: "100", closeSellModel: "TO_USDT", unlockUsdtAmount: "101" },
+  {},
+);
+assert.equal(r.status, "unknown", "settlement must not assume a quote denomination when the order quote currency is missing");
+assert.match(r.reason, /order quote currency is unavailable/);
+
 r = evaluateSettlement(q({ investCoin: undefined, uiInvestCoin: "USDT" }), {});
 assert.equal(r.status, "unknown", "frontend-only currency metadata must not substitute for a missing authoritative API investment currency");
 assert.match(r.reason, /uiInvestCoin is frontend-recorded metadata only/);
