@@ -257,7 +257,9 @@ assert.equal(r.status, "unknown", "USDT principal must reconcile with the docume
 r = evaluateSettlement(q({ closeSellModel: "TO_QUOTE", quote: "USDT", investCoin: "USDT", quoteInvestment: "3.2", usdtInvestment: "3.1", unlockQuoteAmount: "3.3" }), {});
 assert.equal(r.status, "unknown", "USDT quote investment fields must reconcile");
 r = evaluateSettlement(q({ closeSellModel: "TO_QUOTE", investCoin: "USDT", quoteInvestment: "3.2", usdtInvestment: "3.1", openQuotePrice: "2000", unlockQuoteAmount: "0.0017" }), {});
-assert.equal(r.status, "unknown", "USDT-funded TO_QUOTE baselines must reconcile before conversion");
+assert.equal(r.status, "profit", "USDT-funded TO_QUOTE uses the explicit USDT principal rather than comparing unlike investment fields");
+assert.equal(r.investedAmount, 0.00155, "the selected USDT amount is converted into quote units using openQuotePrice");
+assert.equal(r.investmentField, "usdtInvestment");
 
 r = evaluateSettlement(q({ investOutTriggers: [{ reduceNum: 1 }] }), {});
 assert.equal(r.status, "unknown", "investment reductions must be reconciled before settlement is trusted");
