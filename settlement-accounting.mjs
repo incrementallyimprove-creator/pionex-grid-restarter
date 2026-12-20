@@ -273,10 +273,6 @@ export function evaluateSettlement(bot, detail) {
       // Preferred path: quoteInvestment already uses the return currency.
       invested = quoteInvestment;
       investmentField = "quoteInvestment";
-      if (usdtInvestment && openPrice &&
-          compare(usdtInvestment, multiply(quoteInvestment, openPrice)) !== 0) {
-        return unknown("usdtInvestment conflicts with quoteInvestment × openQuotePrice");
-      }
     } else if (usdtInvestment && openPrice && openPrice.n > 0n) {
       // Convert the USDT principal only when the quote-denominated field is absent.
       invested = divide(usdtInvestment, openPrice);
@@ -295,10 +291,6 @@ export function evaluateSettlement(bot, detail) {
       // Preferred path: usdtInvestment already uses the return currency.
       invested = usdtInvestment;
       investmentField = "usdtInvestment";
-      if (quoteInvestment && openPrice &&
-          compare(usdtInvestment, multiply(quoteInvestment, openPrice)) !== 0) {
-        return unknown("usdtInvestment conflicts with quoteInvestment × openQuotePrice");
-      }
     } else if (quoteInvestment && openPrice && openPrice.n > 0n) {
       invested = multiply(quoteInvestment, openPrice);
       investmentField = "quoteInvestment";
