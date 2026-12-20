@@ -163,7 +163,27 @@ The decision policy is unchanged. For UNKNOWN outcomes, the diagnostic reason no
 
 Regression tests verify settlement diagnostic priority, fallback behavior when no settlement reason exists, and continued fail-closed handling. The underlying reason the live ETH/BTC settlement comparison is UNKNOWN remains unconfirmed until a subsequent natural run reports its specific settlement blocker.
 
-## 10. Updating this document
+## 10. USDT-funded coin-quoted Futures Grid settlement conversion (2026-12-20)
+
+After PR #9 was deployed, the natural LIVE run at 2026-12-20 11:09:20 UTC continued to discover ETH_BTC_PERP and pass the HV gate but rejected settlement with:
+`quoteInvestment and usdtInvestment disagree for a USDT-funded order`.
+
+The rejection came from an invalid raw-equality requirement between the quote-denominated and USDT-denominated investment amounts. Pionex documents `quoteInvestment` as total investment amount in the market's quote asset, `usdtInvestment` as USDT investment amount, and `openQuotePrice` as the average quote-to-USDT price for investment. They are different denominations on a non-USDT quote market.
+
+The comparison now prioritizes the field matching the actual returned settlement currency, independent of the original funding currency:
+- `TO_QUOTE`: compare `unlockQuoteAmount` with `quoteInvestment`; only when quoteInvestment is unavailable may a USDT-only principal be converted by dividing by a valid positive `openQuotePrice`.
+- `TO_USDT`: compare `unlockUsdtAmount` with `usdtInvestment`; only when usdtInvestment is unavailable may quoteInvestment be converted by multiplying by a valid positive `openQuotePrice`.
+- When both amounts and a valid openQuotePrice are supplied, cross-check the dimensional relation `usdtInvestment = quoteInvestment × openQuotePrice` with exact decimal arithmetic. A true mismatch remains UNKNOWN.
+- For a USDT-quoted market, both fields share the same denomination and must agree when both are present.
+- Missing quote currency, missing principal, or missing/non-positive conversion price when conversion is required remains UNKNOWN.
+
+The decision policy, strict positive-return threshold, loss/take-profit precedence, user-funding provenance, exact-decimal arithmetic, and all extra-capital/withdrawal/bonus/sharing blockers remain unchanged.
+
+Source: [Pionex Futures Grid API documentation](https://www.pionex.com/docs/api-docs/bot-api/futures-grid), field definitions for `quoteInvestment`, `usdtInvestment`, `openQuotePrice`, and `investCoin`.
+
+**Verification status:** regression fixtures cover differing USDT/quote amounts in both close modes, quote-matched principal preference, USDT-only / quote-only fallback conversion, required positive conversion price, coin-funded quote/USDT reconciliation, USDT-quote same-currency equality, and missing quote currency. Historical production settlement amounts remain private and are not written to public logs. Do not mark the incident fully resolved until a naturally dispatched LIVE run on the merged commit proceeds through profitability and the restarter's normal creation-verification flow.
+
+## 11. Updating this document
 
 Add a learning only when supported by current code, a reproducible test, a workflow run, or a clearly identified user-provided incident record. Include:
 

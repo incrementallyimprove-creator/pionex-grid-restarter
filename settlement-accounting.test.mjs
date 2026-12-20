@@ -30,10 +30,76 @@ assert.equal(r.investmentField, "quoteInvestment", "diagnostics must name the ba
 r = evaluateSettlement(q({ closeSellModel: "TO_USDT", unlockUsdtAmount: "3.4", usdtInvestment: "0", openQuotePrice: "2000" }), {});
 assert.equal(r.status, "profit", "zero non-applicable USDT field falls back to documented quote conversion");
 assert.equal(r.investedAmount, 3.2);
-r = evaluateSettlement(q({ closeSellModel: "TO_QUOTE", investCoin: "USDT", quoteInvestment: "3.2", usdtInvestment: "3.2", openQuotePrice: "2000", unlockQuoteAmount: "0.0017" }), {});
-assert.equal(r.status, "profit");
-assert.equal(r.conversion, "USDT investment / openQuotePrice");
+r = evaluateSettlement(q({
+  closeSellModel: "TO_QUOTE",
+  investCoin: "USDT",
+  quoteInvestment: "0.0016",
+  usdtInvestment: "3.2",
+  openQuotePrice: "2000",
+  unlockQuoteAmount: "0.0017",
+}), {});
+assert.equal(r.status, "profit", "TO_QUOTE must compare BTC/quote return against quoteInvestment even when USDT was the funding currency");
 assert.equal(r.investedAmount, 0.0016);
+assert.equal(r.investmentField, "quoteInvestment");
+
+r = evaluateSettlement(q({
+  closeSellModel: "TO_QUOTE",
+  investCoin: "USDT",
+  quoteInvestment: undefined,
+  usdtInvestment: "3.2",
+  openQuotePrice: "2000",
+  unlockQuoteAmount: "0.0017",
+}), {});
+assert.equal(r.status, "profit", "USDT-only principal converts to quote when quoteInvestment is absent");
+assert.equal(r.investedAmount, 0.0016);
+assert.equal(r.investmentField, "usdtInvestment");
+assert.equal(r.conversion, "usdtInvestment / openQuotePrice");
+
+r = evaluateSettlement(q({
+  closeSellModel: "TO_QUOTE",
+  investCoin: "USDT",
+  quoteInvestment: undefined,
+  usdtInvestment: "3.2",
+  openQuotePrice: "0",
+  unlockQuoteAmount: "0.0017",
+}), {});
+assert.equal(r.status, "unknown", "a required USDT-to-quote conversion still requires a positive openQuotePrice");
+
+r = evaluateSettlement(q({
+  closeSellModel: "TO_USDT",
+  investCoin: "USDT",
+  quoteInvestment: "0.0016",
+  usdtInvestment: "3.2",
+  openQuotePrice: "2000",
+  unlockUsdtAmount: "3.3",
+}), {});
+assert.equal(r.status, "profit", "TO_USDT must compare returned USDT with the USDT principal even when quoteInvestment differs numerically");
+assert.equal(r.investedAmount, 3.2);
+assert.equal(r.investmentField, "usdtInvestment");
+
+r = evaluateSettlement(q({
+  closeSellModel: "TO_USDT",
+  investCoin: "USDT",
+  quoteInvestment: "0.0016",
+  usdtInvestment: undefined,
+  openQuotePrice: "2000",
+  unlockUsdtAmount: "3.3",
+}), {});
+assert.equal(r.status, "profit", "quote-only principal converts into USDT when usdtInvestment is absent");
+assert.equal(r.investedAmount, 3.2);
+assert.equal(r.investmentField, "quoteInvestment");
+assert.equal(r.conversion, "quoteInvestment * openQuotePrice");
+
+r = evaluateSettlement(q({
+  closeSellModel: "TO_USDT",
+  investCoin: "USDT",
+  quoteInvestment: undefined,
+  usdtInvestment: undefined,
+  openQuotePrice: "2000",
+  quote: "ETH",
+  unlockUsdtAmount: "3.3",
+}), {});
+assert.equal(r.status, "unknown", "missing both investment denominations must not be inferred from price alone");
 
 r = evaluateSettlement(q({ investmentFrom: "FUTURE_GRID_BONUS" }), {});
 assert.equal(r.status, "unknown");
@@ -63,13 +129,26 @@ assert.equal(r.apiInvestmentCurrency, "BTC");
 assert.equal(r.frontendRecordedInvestmentCurrency, "USDT");
 assert.equal(r.contractCategory, "FUTURE_GRID_COIN_MARGINED");
 
+r = evaluateSettlement(
+  { investmentFrom: "USER", investCoin: "USDT", quoteInvestment: "100", usdtInvestment: "100", closeSellModel: "TO_USDT", unlockUsdtAmount: "101" },
+  {},
+);
+assert.equal(r.status, "unknown", "settlement must not assume a quote denomination when the order quote currency is missing");
+assert.match(r.reason, /order quote currency is unavailable/);
+
 r = evaluateSettlement(q({ investCoin: undefined, uiInvestCoin: "USDT" }), {});
 assert.equal(r.status, "unknown", "frontend-only currency metadata must not substitute for a missing authoritative API investment currency");
 assert.match(r.reason, /uiInvestCoin is frontend-recorded metadata only/);
 r = evaluateSettlement(q({ profitWithdrawn: "0", profitWithdrawnU: "0.00001" }), {});
 assert.equal(r.status, "unknown", "user-only withdrawn profit must not be hidden by a zero aggregate field");
-r = evaluateSettlement(q({ closeSellModel: "TO_QUOTE", investCoin: "USDT", quoteInvestment: "3.2", openQuotePrice: "0" }), {});
-assert.equal(r.status, "unknown", "zero conversion price is invalid");
+r = evaluateSettlement(q({
+  closeSellModel: "TO_QUOTE",
+  investCoin: "USDT",
+  quoteInvestment: undefined,
+  usdtInvestment: "3.2",
+  openQuotePrice: "0",
+}), {});
+assert.equal(r.status, "unknown", "zero conversion price is invalid when USDT principal must be converted into quote units");
 for (const field of ["extraMargin", "profitWithdrawn", "profitWithdrawnU", "sharedProfit", "bonusFee", "bonusBackQuote"]) {
   r = evaluateSettlement(q({ [field]: "0.0001" }), {});
   assert.equal(r.status, "unknown", field + " must fail closed when non-zero");
@@ -196,7 +275,8 @@ assert.equal(r.status, "unknown", "USDT principal must reconcile with the docume
 r = evaluateSettlement(q({ closeSellModel: "TO_QUOTE", quote: "USDT", investCoin: "USDT", quoteInvestment: "3.2", usdtInvestment: "3.1", unlockQuoteAmount: "3.3" }), {});
 assert.equal(r.status, "unknown", "USDT quote investment fields must reconcile");
 r = evaluateSettlement(q({ closeSellModel: "TO_QUOTE", investCoin: "USDT", quoteInvestment: "3.2", usdtInvestment: "3.1", openQuotePrice: "2000", unlockQuoteAmount: "0.0017" }), {});
-assert.equal(r.status, "unknown", "USDT-funded TO_QUOTE baselines must reconcile before conversion");
+assert.equal(r.status, "unknown", "genuinely inconsistent quote and USDT principal amounts must remain unverified");
+assert.match(r.reason, /usdtInvestment conflicts with quoteInvestment × openQuotePrice/);
 
 r = evaluateSettlement(q({ investOutTriggers: [{ reduceNum: 1 }] }), {});
 assert.equal(r.status, "unknown", "investment reductions must be reconciled before settlement is trusted");
