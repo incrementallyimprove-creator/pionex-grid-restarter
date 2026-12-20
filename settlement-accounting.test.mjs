@@ -64,7 +64,7 @@ r = evaluateSettlement(q({
 }), {});
 assert.equal(r.status, "profit", "USDT-only principal can be converted to quote with a valid opening conversion price");
 assert.equal(r.investedAmount, 0.0016);
-assert.equal(r.conversion, "usdtInvestment / openQuotePrice");
+assert.equal(r.conversion, "USDT investment / openQuotePrice");
 
 r = evaluateSettlement(q({
   closeSellModel: "TO_USDT",
