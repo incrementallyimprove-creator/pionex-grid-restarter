@@ -1143,6 +1143,23 @@ function selfTest() {
   ) {
     throw new Error("self-test settlement-only detail must retain unlock and investment fields: " + JSON.stringify(settlementOnlyDetail));
   }
+  const coinMarginedInvestmentMetadata = extractFuturesGridOrderData({
+    result: true,
+    data: {
+      buOrderData: {
+        investCoin: "BTC",
+        uiInvestCoin: "USDT",
+        cateType: "FUTURE_GRID_COIN_MARGINED",
+      },
+    },
+  });
+  if (
+    coinMarginedInvestmentMetadata?.investCoin !== "BTC" ||
+    coinMarginedInvestmentMetadata?.uiInvestCoin !== "USDT" ||
+    coinMarginedInvestmentMetadata?.cateType !== "FUTURE_GRID_COIN_MARGINED"
+  ) {
+    throw new Error("self-test coin-margined detail must preserve API investment currency, frontend metadata, and contract category separately");
+  }
   assertEq(
     "screenshot-grid-plus-trend-reconciles-to-total",
     extractProfit(
@@ -1956,6 +1973,13 @@ function extractFuturesGridOrderData(response) {
     "closeSellModel", "close_sell_model", "unlockQuoteAmount", "unlock_quote_amount",
     "unlockUsdtAmount", "unlock_usdt_amount", "quoteInvestment", "quote_investment",
     "usdtInvestment", "usdt_investment", "investCoin", "invest_coin",
+    "uiInvestCoin", "ui_invest_coin", "cateType", "cate_type", "uiExtraData", "ui_extra_data",
+    "shareRatio", "share_ratio", "sharedProfit", "shared_profit",
+    "extraMargin", "extra_margin", "extraBalance", "extra_balance",
+    "profitExited", "profit_exited", "profitWithdrawn", "profit_withdrawn",
+    "profitWithdrawnU", "profitWithdrawnC", "profitWithdrawnP",
+    "bonusId", "bonus_id", "bonusBackUsdt", "bonusBackQuote",
+    "bonusFeeRatio", "bonusFee", "investInTriggers", "investOutTriggers",
     "openQuotePrice", "open_quote_price", "investmentFrom", "investment_from",
     "riskStatus", "risk_status", "liquidationTriggered", "liquidation_triggered",
   ]);
@@ -2171,10 +2195,16 @@ async function run() {
   const profitabilityDecision = decideProfitability(extracted, settlement);
 
   if (!profitabilityDecision.passed) {
+    // The operator-visible reason contains only fixed diagnostic text from
+    // the pure accounting decision (no amounts, balances, or bot identifiers).
+    const diagnosticReason = String(
+      profitabilityDecision.reason || settlement.reason || extracted.reason || "authoritative financial evidence unavailable",
+    ).replace(/[\r\n]+/g, " ").slice(0, 180);
+    const gateMessage = profitabilityDecision.status === "unknown_or_not_profitable"
+      ? "Could not verify profitability gate — skip restart"
+      : "Last bot was not profitable — skip restart";
     return {
-      message: profitabilityDecision.status === "unknown_or_not_profitable"
-        ? "Could not verify profitability gate — skip restart"
-        : "Last bot was not profitable — skip restart",
+      message: diagnosticReason ? `${gateMessage}: ${diagnosticReason}` : gateMessage,
       pair: `${base}_${quote}`,
       lastBotId: lastBot.buOrderId,
       profitabilityStatus: profitabilityDecision.status,
