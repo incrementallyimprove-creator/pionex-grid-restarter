@@ -180,6 +180,7 @@ export function evaluateSettlement(bot, detail) {
   const quoteHit = findValue(roots, ["quote", "quoteCoin", "quote_coin"]);
   if (quoteHit.conflict) return unknown("order quote currency conflicts across order payloads");
   const quote = quoteHit.found ? String(quoteHit.value).trim().toUpperCase() : null;
+  if (!quote) return unknown("order quote currency is unavailable for settlement comparison");
   const investCoinHit = findValue(roots, ["investCoin", "invest_coin"]);
   const uiInvestCoinHit = findValue(roots, ["uiInvestCoin", "ui_invest_coin"]);
   const categoryHit = findValue(roots, ["cateType", "cate_type"]);
