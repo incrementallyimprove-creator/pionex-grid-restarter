@@ -33,26 +33,37 @@ assert.equal(r.investedAmount, 3.2);
 r = evaluateSettlement(q({
   closeSellModel: "TO_QUOTE",
   investCoin: "USDT",
-  quoteInvestment: "3.2",
-  usdtInvestment: "3.3",
+  quoteInvestment: "0.0016",
+  usdtInvestment: "3.2",
   openQuotePrice: "2000",
   unlockQuoteAmount: "0.0017",
 }), {});
-assert.equal(r.status, "profit", "USDT-funded coin-margined grid must not compare the two API investment fields as raw equal values");
-assert.equal(r.investedAmount, 0.00165, "TO_QUOTE must convert the preferred USDT principal using openQuotePrice");
-assert.equal(r.investmentField, "usdtInvestment");
-assert.equal(r.conversion, "USDT investment / openQuotePrice");
+assert.equal(r.status, "profit", "TO_QUOTE must compare BTC/quote return against quoteInvestment even when USDT was the funding currency");
+assert.equal(r.investedAmount, 0.0016);
+assert.equal(r.investmentField, "quoteInvestment");
 
 r = evaluateSettlement(q({
   closeSellModel: "TO_QUOTE",
   investCoin: "USDT",
-  quoteInvestment: "3.2",
-  usdtInvestment: "3.3",
+  quoteInvestment: undefined,
+  usdtInvestment: "3.2",
+  openQuotePrice: "2000",
+  unlockQuoteAmount: "0.0017",
+}), {});
+assert.equal(r.status, "profit", "USDT-only principal converts to quote when quoteInvestment is absent");
+assert.equal(r.investedAmount, 0.0016);
+assert.equal(r.investmentField, "usdtInvestment");
+assert.equal(r.conversion, "usdtInvestment / openQuotePrice");
+
+r = evaluateSettlement(q({
+  closeSellModel: "TO_QUOTE",
+  investCoin: "USDT",
+  quoteInvestment: undefined,
+  usdtInvestment: "3.2",
   openQuotePrice: "0",
   unlockQuoteAmount: "0.0017",
 }), {});
-assert.equal(r.status, "unknown", "USDT-funded quote conversion must still fail closed when openQuotePrice is zero");
-assert.match(r.reason, /valid openQuotePrice/);
+assert.equal(r.status, "unknown", "a required USDT-to-quote conversion still requires a positive openQuotePrice");
 
 r = evaluateSettlement(q({
   closeSellModel: "TO_QUOTE",
@@ -74,9 +85,22 @@ r = evaluateSettlement(q({
   openQuotePrice: "2000",
   unlockUsdtAmount: "3.3",
 }), {});
-assert.equal(r.status, "profit", "TO_USDT must compare directly with USDT-denominated principal and reconcile its quote equivalent");
+assert.equal(r.status, "profit", "TO_USDT must compare returned USDT with the USDT principal even when quoteInvestment differs numerically");
 assert.equal(r.investedAmount, 3.2);
 assert.equal(r.investmentField, "usdtInvestment");
+
+r = evaluateSettlement(q({
+  closeSellModel: "TO_USDT",
+  investCoin: "USDT",
+  quoteInvestment: "0.0016",
+  usdtInvestment: undefined,
+  openQuotePrice: "2000",
+  unlockUsdtAmount: "3.3",
+}), {});
+assert.equal(r.status, "profit", "quote-only principal converts into USDT when usdtInvestment is absent");
+assert.equal(r.investedAmount, 3.2);
+assert.equal(r.investmentField, "quoteInvestment");
+assert.equal(r.conversion, "quoteInvestment * openQuotePrice");
 
 r = evaluateSettlement(q({
   closeSellModel: "TO_USDT",
