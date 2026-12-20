@@ -249,79 +249,61 @@ export function evaluateSettlement(bot, detail) {
   let conversion = "none";
   let investmentField;
 
-  // Pionex exposes the same principal in two denominations for non-USDT
-  // quote markets: quoteInvestment is the quote-asset amount and
-  // usdtInvestment is its USDT equivalent. openQuotePrice is the quote-to-USDT
-  // conversion price. These amounts must never be compared directly.
-  //
-  // Prefer the field already denominated in the return currency. When both
-  // amounts are present and a conversion price is available, reconcile them
-  // exactly. If only the other denomination is available, convert it using
-  // openQuotePrice. With a USDT quote, both fields share the same denomination
-  // and must agree directly.
-  if (quote === "USDT") {
-    if (quoteInvestment && usdtInvestment &&
-        compare(quoteInvestment, usdtInvestment) !== 0) {
-      return unknown("quoteInvestment and usdtInvestment disagree for a USDT quote order");
-    }
-    if (closeMode === "TO_QUOTE") {
-      baselineCurrency = "USDT";
-      invested = quoteInvestment || usdtInvestment;
-      investmentField = quoteInvestment ? "quoteInvestment" : "usdtInvestment";
-    } else {
-      baselineCurrency = "USDT";
-      invested = usdtInvestment || quoteInvestment;
-      investmentField = usdtInvestment ? "usdtInvestment" : "quoteInvestment";
-    }
-  } else if (closeMode === "TO_QUOTE") {
+  if (closeMode === "TO_QUOTE") {
     baselineCurrency = quote;
-    if (quoteInvestment) {
+    if (investCoin === quote) {
+      if (!quoteInvestment) return unknown("quote-denominated quoteInvestment is unavailable");
       invested = quoteInvestment;
       investmentField = "quoteInvestment";
-      if (usdtInvestment && openPrice &&
+      if (quote === "USDT" && usdtInvestment &&
+          compare(quoteInvestment, usdtInvestment) !== 0) {
+        return unknown("quoteInvestment and usdtInvestment disagree for a USDT quote order");
+      }
+      if (quote !== "USDT" && usdtInvestment && openPrice &&
           compare(usdtInvestment, multiply(quoteInvestment, openPrice)) !== 0) {
         return unknown("usdtInvestment conflicts with quoteInvestment × openQuotePrice");
       }
-      if (usdtInvestment && !openPrice) {
-        conversion = "quoteInvestment selected; USDT cross-check unavailable without openQuotePrice";
-      } else if (usdtInvestment && openPrice) {
-        conversion = "quoteInvestment validated against usdtInvestment via openQuotePrice";
-      }
-    } else if (usdtInvestment && openPrice && openPrice.n > 0n) {
-      invested = divide(usdtInvestment, openPrice);
-      investmentField = "usdtInvestment";
-      conversion = "usdtInvestment / openQuotePrice";
     } else {
-      return unknown("quote-denominated investment unavailable; USDT fallback requires a valid openQuotePrice", {
-        usdtInvestment: usdtInvestmentHit.value ?? null,
-        quoteInvestment: quoteInvestmentHit.value ?? null,
-        openQuotePrice: openPriceHit.value ?? null,
-      });
+      // For USDT-funded coin-quoted grids, Pionex converts the USDT investment
+      // using openQuotePrice. The response may expose both quoteInvestment and
+      // usdtInvestment with different values; do not compare them as raw
+      // equals. Prefer the explicitly USDT-denominated amount and retain the
+      // required positive conversion price.
+      const usdtBase = usdtInvestment || quoteInvestment;
+      if (!usdtBase || !openPrice || openPrice.n <= 0n) {
+        return unknown("USDT-funded investment cannot be converted to quote without a valid openQuotePrice", {
+          usdtInvestment: usdtInvestmentHit.value ?? null,
+          quoteInvestment: quoteInvestmentHit.value ?? null,
+          openQuotePrice: openPriceHit.value ?? null,
+        });
+      }
+      invested = divide(usdtBase, openPrice);
+      investmentField = usdtInvestment ? "usdtInvestment" : "quoteInvestment";
+      conversion = "USDT investment / openQuotePrice";
     }
   } else {
     baselineCurrency = "USDT";
-    if (usdtInvestment) {
+    if (investCoin === "USDT") {
+      invested = usdtInvestment || quoteInvestment;
+      if (!invested) return unknown("USDT investment baseline is unavailable");
+      investmentField = usdtInvestment ? "usdtInvestment" : "quoteInvestment";
+    } else if (usdtInvestment) {
       invested = usdtInvestment;
       investmentField = "usdtInvestment";
       if (quoteInvestment && openPrice &&
           compare(usdtInvestment, multiply(quoteInvestment, openPrice)) !== 0) {
         return unknown("usdtInvestment conflicts with quoteInvestment × openQuotePrice");
       }
-      if (quoteInvestment && !openPrice) {
-        conversion = "usdtInvestment selected; quote cross-check unavailable without openQuotePrice";
-      } else if (quoteInvestment && openPrice) {
-        conversion = "usdtInvestment validated against quoteInvestment via openQuotePrice";
+    } else {
+      if (!quoteInvestment || !openPrice || openPrice.n <= 0n) {
+        return unknown("quote-funded investment cannot be converted to USDT without a valid openQuotePrice", {
+          quoteInvestment: quoteInvestmentHit.value ?? null,
+          openQuotePrice: openPriceHit.value ?? null,
+        });
       }
-    } else if (quoteInvestment && openPrice && openPrice.n > 0n) {
       invested = multiply(quoteInvestment, openPrice);
       investmentField = "quoteInvestment";
       conversion = "quoteInvestment * openQuotePrice";
-    } else {
-      return unknown("USDT-denominated investment unavailable; quote fallback requires a valid openQuotePrice", {
-        quoteInvestment: quoteInvestmentHit.value ?? null,
-        usdtInvestment: usdtInvestmentHit.value ?? null,
-        openQuotePrice: openPriceHit.value ?? null,
-      });
     }
   }
 
