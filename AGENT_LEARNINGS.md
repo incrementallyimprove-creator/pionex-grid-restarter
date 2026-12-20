@@ -153,7 +153,17 @@ The evaluator now has regression coverage for a coin-margined BTC-quoted order w
 
 Source: [Pionex Futures Grid API documentation](https://www.pionex.com/docs/api-docs/bot-api/futures-grid) — `investCoin`, `uiInvestCoin`, `cateType`, and close-settlement fields.
 
-## 9. Updating this document
+## 9. Settlement diagnostic priority (2026-12-20)
+
+After the API/UI investment-currency separation was merged, repeated naturally dispatched LIVE runs on commit `be6b0023e951b1d551f79df852e284e024221603` continued to discover finished Futures Grid orders and pass the HV gate, but stopped at the profitability gate. Their public status message said only that authoritative net PnL was unavailable.
+
+The code review found an observability defect in `decideProfitability`: when both the settlement evaluator and PnL fallback were UNKNOWN, it preferred `extracted.reason` over `settlement.reason`. This surfaced the secondary PnL fallback explanation and concealed the primary settlement-accounting blocker.
+
+The decision policy is unchanged. For UNKNOWN outcomes, the diagnostic reason now prioritizes the close-mode-specific settlement comparison and falls back to the PnL explanation only when settlement has no reason. This does not convert an UNKNOWN result into an eligibility pass; it makes the next read-only workflow outcome actionable without publishing account amounts or bot identifiers.
+
+Regression tests verify settlement diagnostic priority, fallback behavior when no settlement reason exists, and continued fail-closed handling. The underlying reason the live ETH/BTC settlement comparison is UNKNOWN remains unconfirmed until a subsequent natural run reports its specific settlement blocker.
+
+## 10. Updating this document
 
 Add a learning only when supported by current code, a reproducible test, a workflow run, or a clearly identified user-provided incident record. Include:
 
