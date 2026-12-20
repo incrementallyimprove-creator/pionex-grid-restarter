@@ -168,20 +168,23 @@ Regression tests verify settlement diagnostic priority, fallback behavior when n
 After PR #9 was deployed, the natural LIVE run at 2026-12-20 11:09:20 UTC continued to discover ETH_BTC_PERP and pass the HV gate but rejected settlement with:
 `quoteInvestment and usdtInvestment disagree for a USDT-funded order`.
 
-The rejection came from an invalid raw-equality requirement between the quote-denominated and USDT-denominated investment amounts. Pionex documents `quoteInvestment` as total investment amount in the market's quote asset, `usdtInvestment` as USDT investment amount, and `openQuotePrice` as the average quote-to-USDT price for investment. They are different denominations on a non-USDT quote market.
+The first correction selected the settlement principal in the same currency as the returned funds, but the next natural LIVE run then rejected with:
+`usdtInvestment conflicts with quoteInvestment × openQuotePrice`.
 
-The comparison now prioritizes the field matching the actual returned settlement currency, independent of the original funding currency:
-- `TO_QUOTE`: compare `unlockQuoteAmount` with `quoteInvestment`; only when quoteInvestment is unavailable may a USDT-only principal be converted by dividing by a valid positive `openQuotePrice`.
-- `TO_USDT`: compare `unlockUsdtAmount` with `usdtInvestment`; only when usdtInvestment is unavailable may quoteInvestment be converted by multiplying by a valid positive `openQuotePrice`.
-- When both amounts and a valid openQuotePrice are supplied, cross-check the dimensional relation `usdtInvestment = quoteInvestment × openQuotePrice` with exact decimal arithmetic. A true mismatch remains UNKNOWN.
-- For a USDT-quoted market, both fields share the same denomination and must agree when both are present.
-- Missing quote currency, missing principal, or missing/non-positive conversion price when conversion is required remains UNKNOWN.
+The second rejection exposed a separate invalid assumption: Pionex documents `openQuotePrice` as the **average** quote-to-USDT price for investment. It is not documented as an exact accounting identity between the recorded investment amounts. A strict equality against this average can reject valid orders due to the actual investment/conversion process. The return must be compared directly with the available principal field in the same denomination.
+
+Current settlement policy:
+- `TO_QUOTE`: compare `unlockQuoteAmount` with `quoteInvestment` whenever quoteInvestment is available. If absent, convert a USDT-only principal by dividing by a valid positive `openQuotePrice`.
+- `TO_USDT`: compare `unlockUsdtAmount` with `usdtInvestment` whenever usdtInvestment is available. If absent, convert quoteInvestment by multiplying by a valid positive `openQuotePrice`.
+- Do not require quoteInvestment and usdtInvestment to reconcile exactly through openQuotePrice when the same-currency principal is already available. This average-price cross-check is not an authoritative equality in the Pionex schema.
+- For a USDT-quoted market, quoteInvestment and usdtInvestment are same-denomination amounts and must agree when both are present.
+- Missing quote currency, missing same-currency principal without a valid convertible counterpart, or a missing/non-positive conversion price when conversion is required remains UNKNOWN.
 
 The decision policy, strict positive-return threshold, loss/take-profit precedence, user-funding provenance, exact-decimal arithmetic, and all extra-capital/withdrawal/bonus/sharing blockers remain unchanged.
 
-Source: [Pionex Futures Grid API documentation](https://www.pionex.com/docs/api-docs/bot-api/futures-grid), field definitions for `quoteInvestment`, `usdtInvestment`, `openQuotePrice`, and `investCoin`.
+Source: [Pionex Futures Grid API documentation](https://www.pionex.com/docs/api-docs/bot-api/futures-grid), field definitions for `quoteInvestment`, `usdtInvestment`, `openQuotePrice`, `closeSellModel`, `unlockQuoteAmount`, and `unlockUsdtAmount`.
 
-**Verification status:** regression fixtures cover differing USDT/quote amounts in both close modes, quote-matched principal preference, USDT-only / quote-only fallback conversion, required positive conversion price, coin-funded quote/USDT reconciliation, USDT-quote same-currency equality, and missing quote currency. Historical production settlement amounts remain private and are not written to public logs. Do not mark the incident fully resolved until a naturally dispatched LIVE run on the merged commit proceeds through profitability and the restarter's normal creation-verification flow.
+**Verification status:** regression fixtures cover differing denominated amounts, direct same-currency comparisons in both close modes, USDT-only / quote-only fallback conversion, required positive conversion price, same-currency USDT quote equality, and missing quote currency. Historical production settlement amounts remain private and are not written to public logs. Do not mark the incident fully resolved until a naturally dispatched LIVE run on the merged commit proceeds through profitability and the restarter's normal creation-verification flow.
 
 ## 11. Updating this document
 
