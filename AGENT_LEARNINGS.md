@@ -137,7 +137,23 @@ Important invariants introduced by that review:
 
 The red-team pass did not configure branch protection. The repository rulesets endpoint returned an empty list, while the connected integration was denied access to the legacy branch-protection endpoint; the exact protection state therefore remains unverified and is owner-side work. Also review action SHA pinning and Pionex secret/environment restrictions as described in `SECURITY_REVIEW.md`.
 
-## 8. Updating this document
+## 8. API investment currency vs. frontend-recorded currency (2026-12-20)
+
+The current Pionex Futures Grid API documentation distinguishes three separate order fields:
+
+- `investCoin`: API investment currency (USDT or the market's quote currency).
+- `uiInvestCoin`: frontend-recorded investment-currency metadata, explicitly documented as stored only.
+- `cateType`: product category, including `FUTURE_GRID_COIN_MARGINED`.
+
+Do not treat `investCoin` and `uiInvestCoin` as competing financial declarations. Use `investCoin` for the settlement currency logic; retain `uiInvestCoin` only as diagnostic metadata. If `investCoin` is absent, do not silently substitute the frontend-only field. Keep the product category independent from either currency field.
+
+The evaluator now has regression coverage for a coin-margined BTC-quoted order whose API investment currency is BTC while the frontend-recorded currency is USDT. It compares BTC returned proceeds with the BTC-denominated investment baseline, while retaining the existing exact-decimal, user-funding, sharing, bonus, withdrawal, and loss-veto rules.
+
+**Incident certainty:** the 2026-12-19/20 Actions history confirms the ETH_BTC market reached the profitability gate and was skipped as unverified. The public workflow intentionally suppresses detailed settlement payloads, and the screenshot truncates the order ID; therefore the precise historical order ID and exact field mismatch cannot be independently proven from retained logs. The API/UI currency-field mismatch is a confirmed source-code defect and a plausible incident cause, not a fully confirmed historical root cause.
+
+Source: [Pionex Futures Grid API documentation](https://www.pionex.com/docs/api-docs/bot-api/futures-grid) — `investCoin`, `uiInvestCoin`, `cateType`, and close-settlement fields.
+
+## 9. Updating this document
 
 Add a learning only when supported by current code, a reproducible test, a workflow run, or a clearly identified user-provided incident record. Include:
 

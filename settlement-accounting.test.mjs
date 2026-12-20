@@ -40,8 +40,32 @@ assert.equal(r.status, "unknown");
 assert.match(r.reason, /not explicitly confirmed as user-funded/);
 r = evaluateSettlement(q({ investmentFrom: undefined }), {});
 assert.equal(r.status, "unknown", "missing funding source is not assumed to be user capital");
-r = evaluateSettlement(q({ investCoin: "ETH", uiInvestCoin: "USDT" }), {});
-assert.equal(r.status, "unknown", "conflicting currency declarations must fail closed");
+r = evaluateSettlement(
+  { quote: "BTC" },
+  {
+    closeSellModel: "TO_QUOTE",
+    unlockQuoteAmount: "0.00164",
+    buOrderData: {
+      quoteInvestment: "0.0016",
+      usdtInvestment: "160",
+      openQuotePrice: "100000",
+      investCoin: "BTC",
+      uiInvestCoin: "USDT",
+      cateType: "FUTURE_GRID_COIN_MARGINED",
+      investmentFrom: "USER",
+    },
+  },
+);
+assert.equal(r.status, "profit", "a coin-margined order must not be rejected because frontend-recorded USDT differs from API investment currency BTC");
+assert.equal(r.investedAmount, 0.0016);
+assert.equal(r.returnCurrency, "BTC");
+assert.equal(r.apiInvestmentCurrency, "BTC");
+assert.equal(r.frontendRecordedInvestmentCurrency, "USDT");
+assert.equal(r.contractCategory, "FUTURE_GRID_COIN_MARGINED");
+
+r = evaluateSettlement(q({ investCoin: undefined, uiInvestCoin: "USDT" }), {});
+assert.equal(r.status, "unknown", "frontend-only currency metadata must not substitute for a missing authoritative API investment currency");
+assert.match(r.reason, /uiInvestCoin is frontend-recorded metadata only/);
 r = evaluateSettlement(q({ profitWithdrawn: "0", profitWithdrawnU: "0.00001" }), {});
 assert.equal(r.status, "unknown", "user-only withdrawn profit must not be hidden by a zero aggregate field");
 r = evaluateSettlement(q({ closeSellModel: "TO_QUOTE", investCoin: "USDT", quoteInvestment: "3.2", openQuotePrice: "0" }), {});

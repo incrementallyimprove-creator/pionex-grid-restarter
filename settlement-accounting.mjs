@@ -182,16 +182,32 @@ export function evaluateSettlement(bot, detail) {
   const quote = quoteHit.found ? String(quoteHit.value).trim().toUpperCase() : null;
   const investCoinHit = findValue(roots, ["investCoin", "invest_coin"]);
   const uiInvestCoinHit = findValue(roots, ["uiInvestCoin", "ui_invest_coin"]);
-  if (investCoinHit.conflict || uiInvestCoinHit.conflict) return unknown("investment currency conflicts across order payloads");
-  const investCoin = normalizedString(investCoinHit) || normalizedString(uiInvestCoinHit);
-  if (investCoinHit.found && uiInvestCoinHit.found &&
-      normalizedString(investCoinHit) !== normalizedString(uiInvestCoinHit)) {
-    return unknown("API and UI investment-currency fields conflict", {
-      investCoin: normalizedString(investCoinHit), uiInvestCoin: normalizedString(uiInvestCoinHit),
-    });
+  const categoryHit = findValue(roots, ["cateType", "cate_type"]);
+
+  // Pionex defines investCoin as the API investment currency. uiInvestCoin is
+  // separate frontend-recorded metadata ("stored only"), so a difference
+  // between these fields is not a financial contradiction and must not veto
+  // settlement. Never substitute uiInvestCoin when investCoin is absent.
+  if (investCoinHit.conflict) {
+    return unknown("API investment currency conflicts across order payloads");
   }
-  if (!investCoin || (investCoin !== "USDT" && (!quote || investCoin !== quote))) {
-    return unknown("investment currency cannot be matched unambiguously to the order quote currency", { investCoin, quote });
+  if (categoryHit.conflict) {
+    return unknown("contract category conflicts across order payloads");
+  }
+  const investCoin = normalizedString(investCoinHit);
+  const frontendRecordedInvestmentCurrency = normalizedString(uiInvestCoinHit);
+  const contractCategory = normalizedString(categoryHit);
+
+  if (!investCoin) {
+    return unknown(
+      "authoritative API investment currency is unavailable; uiInvestCoin is frontend-recorded metadata only",
+      { frontendRecordedInvestmentCurrency, contractCategory, quote },
+    );
+  }
+  if (investCoin !== "USDT" && (!quote || investCoin !== quote)) {
+    return unknown("API investment currency cannot be matched unambiguously to the order quote currency", {
+      investCoin, frontendRecordedInvestmentCurrency, contractCategory, quote,
+    });
   }
 
   const returnAliases = closeMode === "TO_QUOTE"
@@ -308,6 +324,9 @@ export function evaluateSettlement(bot, detail) {
     investmentField,
     investedAmount: asNumber(invested),
     investmentCurrency: baselineCurrency,
+    apiInvestmentCurrency: investCoin,
+    frontendRecordedInvestmentCurrency,
+    contractCategory,
     profitAmount: asNumber(difference),
     conversion,
     investmentFrom: investmentFrom || "USER (API field omitted; no bonus/lock evidence)",
