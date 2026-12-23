@@ -10,9 +10,11 @@ This is the repository's durable engineering memory for future agents. It record
 | pionex-bot-orders.mjs | Finished/running order retrieval and order-detail / profit extraction helpers. |
 | settlement-accounting.mjs | Pure settlement-return comparison and the profitability decision hierarchy. |
 | hv-gate.mjs | High-volatility safety gate used before the live restarter. |
+| pionex-account-config.mjs | Credential-pair presence check used to skip accounts with missing or partial API secrets before any Pionex request. |
 | *.test.mjs | Standalone regression tests for helper modules. The main restarter also has a --self-test mode. |
 | .github/workflows/tests.yml | Tests-only CI workflow. |
-| .github/workflows/main.yml | LIVE workflow, invoked by the external dispatcher; can reach Pionex and create a bot. |
+| .github/workflows/main.yml | LIVE workflow, invoked by the external dispatcher; runs offline checks, then calls the account runner sequentially for each configured Pionex account. |
+| .github/workflows/_pionex-account.yml | Reusable live workflow for one account's credential check, HV gate, restarter, and redacted summary. |
 | .github/workflows/zizmor.yml | Offline workflow security analysis. |
 
 Useful focused documentation: [RESTART_DEFAULTS.md](./RESTART_DEFAULTS.md), [LEVERAGE_FALLBACK.md](./LEVERAGE_FALLBACK.md), and [SCHEDULE_RELIABILITY.md](./SCHEDULE_RELIABILITY.md).
@@ -186,7 +188,17 @@ Source: [Pionex Futures Grid API documentation](https://www.pionex.com/docs/api-
 
 **Verification status:** regression fixtures cover differing denominated amounts, direct same-currency comparisons in both close modes, USDT-only / quote-only fallback conversion, required positive conversion price, same-currency USDT quote equality, and missing quote currency. Historical production settlement amounts remain private and are not written to public logs. Do not mark the incident fully resolved until a naturally dispatched LIVE run on the merged commit proceeds through profitability and the restarter's normal creation-verification flow.
 
-## 11. Updating this document
+## 11. Two-account API workflow configuration (2026-12-23)
+
+The live `main.yml` workflow now calls `_pionex-account.yml` once for each Pionex account. Account 1 keeps the existing `PIONEX_API_KEY` and `PIONEX_API_SECRET` repository secrets. Account 2 is optional and uses `PIONEX_API_KEY_2` and `PIONEX_API_SECRET_2`.
+
+The reusable account job checks that both values are present before running `hv-gate.mjs`. An absent or partial pair is skipped without making an API request. Account 2 also skips without an API request if its API key exactly matches account 1's key. A present but invalid pair is handled by that account's fail-closed HV gate, the account job reports the API error, and its restarter is skipped. Account 2 runs after account 1 even when account 1's job fails, while offline tests remain a prerequisite for both. Serial execution avoids overlapping runs if credentials are duplicated.
+
+The credential helper only checks pair presence; it does not claim that credentials authenticate. The duplicate-key guard compares key strings only and cannot establish that two different keys belong to different Pionex accounts. Public Actions output must not include API values or full HV gate diagnostics. Detailed account-specific live output is not uploaded. The tests-only workflow covers credential-pair edge cases and the workflow isolation policy. The live workflow remains `workflow_dispatch`-only for the existing external dispatcher; never manually dispatch it for verification.
+
+See [WORKFLOW_ACCOUNTS.md](./WORKFLOW_ACCOUNTS.md) for owner setup steps and the exact secret names.
+
+## 12. Updating this document
 
 Add a learning only when supported by current code, a reproducible test, a workflow run, or a clearly identified user-provided incident record. Include:
 
@@ -198,3 +210,4 @@ Add a learning only when supported by current code, a reproducible test, a workf
 - verification actually performed and what remains unverified.
 
 When a previously open issue is fixed, update its status with the commit or PR and the tests that prove it. Do not silently rewrite an unresolved incident as solved.
+
