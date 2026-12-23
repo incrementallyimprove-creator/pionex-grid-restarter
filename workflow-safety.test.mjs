@@ -8,6 +8,7 @@ const workflowText = new Map(
   workflowFiles.map((name) => [name, readFileSync(join(workflowDir, name), "utf8")]),
 );
 const live = workflowText.get("main.yml");
+const accountWorkflow = workflowText.get("_pionex-account.yml");
 
 assert.ok(live, "the canonical live workflow must exist");
 assert.match(live, /^permissions:\s*\n\s+contents:\s+read\b/m,
@@ -20,8 +21,69 @@ assert.doesNotMatch(live, /actions\/upload-artifact|cat run-result\.txt|Upload r
   "full account-specific live output must not be uploaded or printed in public logs");
 assert.doesNotMatch(live, /adaptive-row-fallback|--patch/,
   "the live workflow must execute the same committed source that CI tests");
-assert.match(live, /CREATE OUTCOME UNKNOWN/,
+assert.ok(accountWorkflow, "the live workflow must use the shared account runner");
+assert.match(accountWorkflow, /CREATE OUTCOME UNKNOWN/,
   "ambiguous create outcomes must be explicitly classified for operators");
+assert.equal(
+  [...live.matchAll(/uses: \.\/\.github\/workflows\/_pionex-account\.yml/g)].length,
+  2,
+  "the live workflow must define separate calls for both Pionex accounts",
+);
+assert.match(live, /PIONEX_API_KEY: \$\{\{ secrets\.PIONEX_API_KEY \}\}/,
+  "account 1 must preserve its existing API key secret");
+assert.match(live, /PIONEX_API_SECRET: \$\{\{ secrets\.PIONEX_API_SECRET \}\}/,
+  "account 1 must preserve its existing API secret");
+assert.match(live, /PIONEX_API_KEY: \$\{\{ secrets\.PIONEX_API_KEY_2 \}\}/,
+  "account 2 must use a separate optional API key secret");
+assert.match(live, /PIONEX_API_SECRET: \$\{\{ secrets\.PIONEX_API_SECRET_2 \}\}/,
+  "account 2 must use a separate optional API secret");
+assert.match(live, /PIONEX_PRIMARY_API_KEY: \$\{\{ secrets\.PIONEX_API_KEY \}\}/,
+  "account 2 must compare its key with account 1 without exposing either value");
+assert.match(live,
+  /account_2:[\s\S]*?needs:\s*\[tests,\s*account_1\][\s\S]*?if:\s*\$\{\{\s*always\(\)\s*&&\s*needs\.tests\.result\s*==\s*'success'\s*\}\}/,
+  "account 2 must run after account 1 even when account 1 fails, while still requiring offline tests to pass");
+assert.match(accountWorkflow, /workflow_call:/,
+  "the account runner must be reusable and must not add another live dispatch entry point");
+assert.doesNotMatch(accountWorkflow, /^\s+workflow_dispatch:/m,
+  "the account runner must not be manually dispatchable");
+assert.match(accountWorkflow, /PIONEX_API_KEY:\s*\n\s+required:\s+false/,
+  "the account runner must permit an account without a configured key");
+assert.match(accountWorkflow, /PIONEX_API_SECRET:\s*\n\s+required:\s+false/,
+  "the account runner must permit an account without a configured secret");
+assert.match(accountWorkflow, /node pionex-account-config\.mjs/,
+  "the live account runner must validate credential-pair presence before API access");
+assert.match(accountWorkflow, /PIONEX_PRIMARY_API_KEY: \$\{\{ secrets\.PIONEX_PRIMARY_API_KEY \}\}/,
+  "the account runner must pass the primary key only to the non-logging duplicate-key guard");
+assert.match(accountWorkflow, /steps\.credentials\.outputs\.configured == 'true'/,
+  "an incomplete account credential pair must not reach the Pionex gate");
+assert.match(accountWorkflow, /steps\.hv_gate\.outputs\.allowed == 'true'/,
+  "the restarter must remain behind the account-specific HV gate");
+assert.match(accountWorkflow, /HV_GATE=BLOCK reason=error/,
+  "API or gate errors must be distinguished from an ordinary HV block");
+assert.match(accountWorkflow, /status=error[\s\S]*?exit 1/,
+  "an account API error must be visible as a failed account job");
+assert.match(accountWorkflow, /node hv-gate\.mjs > hv-gate-result\.txt 2>&1/,
+  "detailed account-specific HV diagnostics must stay on the ephemeral runner");
+assert.doesNotMatch(accountWorkflow, /tee hv-gate-result\.txt|cat hv-gate-result\.txt/,
+  "the reusable workflow must not print detailed HV diagnostics to public logs");
+assert.doesNotMatch(accountWorkflow, /actions\/upload-artifact|cat run-result\.txt|Upload run result/i,
+  "full account-specific live output must not be uploaded or printed in public logs");
+
+const credentialTests = readFileSync("pionex-account-config.test.mjs", "utf8");
+for (const caseName of ["both values missing", "key without its secret", "secret without its key", "whitespace-only values", "exact same API key"]) {
+  assert.ok(credentialTests.includes(caseName),
+    `credential-pair regression coverage must include ${caseName}`);
+}
+const accountDocs = readFileSync("WORKFLOW_ACCOUNTS.md", "utf8");
+for (const secretName of ["PIONEX_API_KEY_2", "PIONEX_API_SECRET_2"]) {
+  assert.ok(accountDocs.includes(secretName),
+    `account setup documentation must list ${secretName}`);
+}
+const testsWorkflow = workflowText.get("tests.yml");
+assert.match(testsWorkflow, /node pionex-account-config\.test\.mjs/,
+  "the tests-only workflow must run account credential configuration tests");
+assert.match(testsWorkflow, /node --check pionex-account-config\.mjs/,
+  "the tests-only workflow must syntax-check the account credential helper");
 
 for (const removed of [
   "pionex-restarter.yml",
@@ -44,6 +106,11 @@ for (const [name, content] of workflowText) {
     const trimmed = line.trim();
     if (!trimmed.startsWith("uses:")) continue;
     const actionReference = trimmed.slice("uses:".length).trim().split(/\s+#/, 1)[0];
+    if (actionReference.startsWith("./")) {
+      assert.match(actionReference, /^\.\/\.github\/workflows\/[\w.-]+\.ya?ml$/,
+        `workflow ${name} has a local reusable workflow reference outside the approved workflow directory: ${actionReference}`);
+      continue;
+    }
     const separator = actionReference.lastIndexOf("@");
     assert.ok(separator > 0, `workflow ${name} has an action without a version: ${actionReference}`);
     const reference = actionReference.slice(separator + 1);
@@ -82,3 +149,4 @@ assert.ok(!stopAuditSource.includes("lossStop: data.lossStop") &&
   "public stop-audit output must not publish per-bot stop values or strategy settings");
 
 console.log("workflow safety policy tests ok");
+
