@@ -39,7 +39,7 @@ jobs:
   account_1:
     name: Pionex account 1 (existing credentials)
     needs: tests
-    uses: ./.github/workflows/_pionex-account.yml
+    uses: $/.github/workflows/_pionex-account.yml
     with:
       account_label: "Account 1"
     secrets:
@@ -52,7 +52,7 @@ jobs:
     # Keep accounts serialized in case the same credentials were entered twice.
     # Still run account 2 when account 1 has a credential or API failure.
     if: ${{ always() && needs.tests.result == 'success' }}
-    uses: ./.github/workflows/_pionex-account.yml
+    uses: $/.github/workflows/_pionex-account.yml
     with:
       account_label: "Account 2"
     secrets:
