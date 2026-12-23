@@ -190,7 +190,7 @@ Source: [Pionex Futures Grid API documentation](https://www.pionex.com/docs/api-
 
 ## 11. Two-account API workflow configuration (2026-12-23)
 
-The live `main.yml` workflow now calls `_pionex-account.yml` once for each Pionex account. Account 1 keeps the existing `PIONEX_API_KEY` and `PIONEX_API_SECRET` repository secrets. Account 2 is optional and uses `PIONEX_API_KEY_2` and `PIONEX_API_SECRET_2`.
+The live `main.yml` workflow now calls `_pionex-account.yml` once for each Pionex account. Account 1 keeps the existing `PIONEX_API_KEY` and `PIONEX_API_SECRET` repository secrets. Account 2 is optional and uses `PIONEX_API_KEY_0` and `PIONEX_API_SECRET_0`.
 
 The reusable account job checks that both values are present before running `hv-gate.mjs`. An absent or partial pair is skipped without making an API request. Account 2 also skips without an API request if its API key exactly matches account 1's key. A present but invalid pair is handled by that account's fail-closed HV gate, the account job reports the API error, and its restarter is skipped. Account 2 runs after account 1 even when account 1's job fails, while offline tests remain a prerequisite for both. Serial execution avoids overlapping runs if credentials are duplicated.
 
