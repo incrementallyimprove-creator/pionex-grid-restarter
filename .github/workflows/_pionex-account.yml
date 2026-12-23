@@ -1,0 +1,188 @@
+name: Pionex account runner (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      account_label:
+        description: Non-secret label used in the Actions summary.
+        required: true
+        type: string
+    secrets:
+      PIONEX_API_KEY:
+        required: false
+      PIONEX_API_SECRET:
+        required: false
+      PIONEX_PRIMARY_API_KEY:
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  HV_THRESHOLD: "21"
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: "22"
+
+      - name: Check API credential pair
+        id: credentials
+        env:
+          ACCOUNT_LABEL: ${{ inputs.account_label }}
+          PIONEX_API_KEY: ${{ secrets.PIONEX_API_KEY }}
+          PIONEX_API_SECRET: ${{ secrets.PIONEX_API_SECRET }}
+          PIONEX_PRIMARY_API_KEY: ${{ secrets.PIONEX_PRIMARY_API_KEY }}
+        shell: bash
+        run: |
+          if node pionex-account-config.mjs; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+            echo "reason=complete" >> "$GITHUB_OUTPUT"
+            echo "$ACCOUNT_LABEL: API credential pair is present."
+          else
+            CHECK_EXIT=$?
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            if [ "$CHECK_EXIT" -eq 2 ]; then
+              echo "reason=duplicate_key" >> "$GITHUB_OUTPUT"
+              echo "$ACCOUNT_LABEL: skipped because its API key matches account 1."
+            else
+              echo "reason=incomplete" >> "$GITHUB_OUTPUT"
+              echo "$ACCOUNT_LABEL: skipped because both API secrets are required."
+            fi
+          fi
+
+      - name: HV safety gate
+        id: hv_gate
+        if: steps.credentials.outputs.configured == 'true'
+        env:
+          ACCOUNT_LABEL: ${{ inputs.account_label }}
+          PIONEX_API_KEY: ${{ secrets.PIONEX_API_KEY }}
+          PIONEX_API_SECRET: ${{ secrets.PIONEX_API_SECRET }}
+          HV_THRESHOLD: ${{ env.HV_THRESHOLD }}
+        shell: bash
+        run: |
+          set +e
+          node hv-gate.mjs > hv-gate-result.txt 2>&1
+          EXIT=$?
+          if [ "$EXIT" -eq 10 ]; then
+            echo "allowed=false" >> "$GITHUB_OUTPUT"
+            if grep -q 'HV_GATE=BLOCK reason=error' hv-gate-result.txt; then
+              echo "status=error" >> "$GITHUB_OUTPUT"
+              echo "$ACCOUNT_LABEL: Pionex gate returned an API or validation error; restarter will be skipped. Check credentials and API access."
+              exit 1
+            fi
+            echo "status=blocked" >> "$GITHUB_OUTPUT"
+            echo "$ACCOUNT_LABEL: HV gate blocked or failed closed; restarter will be skipped."
+            exit 0
+          fi
+          if [ "$EXIT" -ne 0 ]; then
+            echo "status=error" >> "$GITHUB_OUTPUT"
+            echo "$ACCOUNT_LABEL: HV gate failed unexpectedly; detailed diagnostics were withheld."
+            exit "$EXIT"
+          fi
+          echo "allowed=true" >> "$GITHUB_OUTPUT"
+          echo "status=passed" >> "$GITHUB_OUTPUT"
+          echo "$ACCOUNT_LABEL: HV gate passed."
+
+      - name: Run restarter
+        id: restarter
+        if: steps.hv_gate.outputs.allowed == 'true'
+        env:
+          ACCOUNT_LABEL: ${{ inputs.account_label }}
+          PIONEX_API_KEY: ${{ secrets.PIONEX_API_KEY }}
+          PIONEX_API_SECRET: ${{ secrets.PIONEX_API_SECRET }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
+        shell: bash
+        run: |
+          set -o pipefail
+          {
+            echo "accountLabel=$ACCOUNT_LABEL"
+            echo "githubRepo=${GITHUB_REPOSITORY}"
+            echo "runAt=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            stdbuf -oL -eL node pionex-restarter.mjs
+          } > run-result.txt 2>&1
+          EXIT=$?
+          echo "exitCode=$EXIT" >> run-result.txt
+          # The repository is public. Emit the redacted status message only.
+          grep -E '"message":' run-result.txt | tail -1 || true
+          exit "$EXIT"
+
+      - name: Job summary
+        if: always()
+        env:
+          ACCOUNT_LABEL: ${{ inputs.account_label }}
+          ACCOUNT_CONFIGURED: ${{ steps.credentials.outputs.configured }}
+          CREDENTIAL_REASON: ${{ steps.credentials.outputs.reason }}
+          HV_ALLOWED: ${{ steps.hv_gate.outputs.allowed }}
+          HV_STATUS: ${{ steps.hv_gate.outputs.status }}
+        shell: bash
+        run: |
+          {
+            echo "### $ACCOUNT_LABEL"
+            echo ""
+            echo "- **Repo:** \`${{ github.repository }}\`"
+            echo "- **Run:** [#${{ github.run_number }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})"
+            echo ""
+
+            if [ "$ACCOUNT_CONFIGURED" != "true" ]; then
+              if [ "$CREDENTIAL_REASON" = "duplicate_key" ]; then
+                echo "**Result:** Skipped — account 2 uses the same API key as account 1. Configure a distinct account 2 key."
+              else
+                echo "**Result:** Skipped — configure both API secrets for this account to activate it."
+              fi
+            elif [ "$HV_STATUS" = "error" ]; then
+              echo "**Result:** Account API or gate error — the restarter was skipped. Check this account's API credentials and access."
+            elif [ "$HV_ALLOWED" != "true" ]; then
+              echo "**Result:** Skipped — the HV gate blocked or failed closed; the restarter was not run."
+            elif [ ! -f run-result.txt ]; then
+              echo "**Result:** No restarter output was produced; inspect the preceding step status."
+            else
+              if grep -qiE 'BOT CREATED BUT.*NOT VERIFIED|STOP CONFIGURATION NOT VERIFIED' run-result.txt; then
+                echo "**Result:** Bot creation was accepted, but persisted TP/SL settings were not verified. Treat this as an urgent protection failure; inspect the order before relying on it."
+              elif grep -qiE 'BOT CREATED|created.*bot|createResult.*true' run-result.txt; then
+                echo "**Result:** Bot was created and persisted TP/SL settings were verified."
+              elif grep -qiE 'Already running|running bot|skip \(restart-only' run-result.txt; then
+                echo "**Result:** Skipped — a bot is already running (restart-only mode)."
+              elif grep -qiE 'Could not verify profitability gate|Could not verify net bot PnL|Could not read last bot profit' run-result.txt; then
+                echo "**Result:** Skipped — neither a comparable positive settlement return nor complete positive net PnL could be verified."
+              elif grep -qiE 'not profitable|Last bot was not profitable|loss_stop|stop.loss' run-result.txt; then
+                echo "**Result:** Skipped — last finished bot was not treated as profitable."
+              elif grep -qiE 'No valid quote investment fits the available balance at Pionex spending precision' run-result.txt; then
+                echo "**Result:** Skipped — no investment amount satisfies Pionex's spending precision and minimum within the available balance."
+              elif grep -qiE 'mid off price|Recenter mid off' run-result.txt; then
+                echo "**Result:** Skipped — recentered mid still too far from live price (tolerance guard)."
+              elif grep -qiE 'checkParams failed|BOT_INVALID_ARGUMENT|grid profit per volume' run-result.txt; then
+                echo "**Result:** Pionex parameter validation rejected creation; no bot was submitted."
+              elif grep -qiE 'CREATE OUTCOME UNKNOWN' run-result.txt; then
+                echo "**Result:** Create outcome is ambiguous; no automatic retry was made. Reconcile Pionex running orders before another create attempt."
+              elif grep -qiE 'BOT_INTERNAL_ERROR|CREATE FAILED|create failed' run-result.txt; then
+                echo "**Result:** Create/API error; inspect the Pionex order list before retrying."
+              elif grep -qiE 'no closed|no finished|no template|nothing to restart' run-result.txt; then
+                echo "**Result:** Nothing to restart (Pionex returned no closed futures-grid bots)."
+              elif [ "$(wc -c < run-result.txt)" -lt 80 ]; then
+                echo "**Result:** Script exited almost immediately with little output."
+              else
+                echo "**Result:** Run finished; see the redacted outcome below."
+              fi
+
+              echo ""
+              echo "**Restarter outcome:**"
+              echo ""
+              echo '```'
+              grep -E '"message":' run-result.txt | tail -1 | sed -E 's/^[[:space:]]*"message":[[:space:]]*//' || true
+              echo '```'
+            fi
+
+            echo ""
+            echo "API values and detailed account-specific trading data are not included in the public summary."
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
