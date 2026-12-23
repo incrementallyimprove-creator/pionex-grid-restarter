@@ -25,7 +25,7 @@ assert.ok(accountWorkflow, "the live workflow must use the shared account runner
 assert.match(accountWorkflow, /CREATE OUTCOME UNKNOWN/,
   "ambiguous create outcomes must be explicitly classified for operators");
 assert.equal(
-  [...live.matchAll(/uses: \.\/\.github\/workflows\/_pionex-account\.yml/g)].length,
+  [...live.matchAll(/uses: \$\/\.github\/workflows\/_pionex-account\.yml/g)].length,
   2,
   "the live workflow must define separate calls for both Pionex accounts",
 );
@@ -106,9 +106,9 @@ for (const [name, content] of workflowText) {
     const trimmed = line.trim();
     if (!trimmed.startsWith("uses:")) continue;
     const actionReference = trimmed.slice("uses:".length).trim().split(/\s+#/, 1)[0];
-    if (actionReference.startsWith("./")) {
-      assert.match(actionReference, /^\.\/\.github\/workflows\/[\w.-]+\.ya?ml$/,
-        `workflow ${name} has a local reusable workflow reference outside the approved workflow directory: ${actionReference}`);
+    if (actionReference.startsWith("$/")) {
+      assert.match(actionReference, /^\$\/\.github\/workflows\/[\w.-]+\.ya?ml$/,
+        `workflow ${name} has a self-repository workflow reference outside the approved workflow directory: ${actionReference}`);
       continue;
     }
     const separator = actionReference.lastIndexOf("@");
