@@ -12,10 +12,10 @@ Add GitHub Actions repository secrets under **Settings → Secrets and variables
 | Account | API key secret | API secret secret | Required |
 | --- | --- | --- | --- |
 | Account 1 (existing) | `PIONEX_API_KEY` | `PIONEX_API_SECRET` | Optional as a pair |
-| Account 2 (new) | `PIONEX_API_KEY_2` | `PIONEX_API_SECRET_2` | Optional as a pair |
+| Account 2 (new) | `PIONEX_API_KEY_0` | `PIONEX_API_SECRET_0` | Optional as a pair |
 
-To activate account 2, add both `PIONEX_API_KEY_2` and
-`PIONEX_API_SECRET_2` with credentials for the second Pionex account. Do not
+To activate account 2, add both `PIONEX_API_KEY_0` and
+`PIONEX_API_SECRET_0` with credentials for the second Pionex account. Do not
 put credential values in this repository, workflow files, or issue comments.
 The account 2 API key must differ from the account 1 key; an identical key is
 skipped before making API requests.
