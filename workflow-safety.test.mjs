@@ -33,9 +33,9 @@ assert.match(live, /PIONEX_API_KEY: \$\{\{ secrets\.PIONEX_API_KEY \}\}/,
   "account 1 must preserve its existing API key secret");
 assert.match(live, /PIONEX_API_SECRET: \$\{\{ secrets\.PIONEX_API_SECRET \}\}/,
   "account 1 must preserve its existing API secret");
-assert.match(live, /PIONEX_API_KEY: \$\{\{ secrets\.PIONEX_API_KEY_2 \}\}/,
+assert.match(live, /PIONEX_API_KEY: \$\{\{ secrets\.PIONEX_API_KEY_0 \}\}/,
   "account 2 must use a separate optional API key secret");
-assert.match(live, /PIONEX_API_SECRET: \$\{\{ secrets\.PIONEX_API_SECRET_2 \}\}/,
+assert.match(live, /PIONEX_API_SECRET: \$\{\{ secrets\.PIONEX_API_SECRET_0 \}\}/,
   "account 2 must use a separate optional API secret");
 assert.match(live, /PIONEX_PRIMARY_API_KEY: \$\{\{ secrets\.PIONEX_API_KEY \}\}/,
   "account 2 must compare its key with account 1 without exposing either value");
@@ -75,7 +75,7 @@ for (const caseName of ["both values missing", "key without its secret", "secret
     `credential-pair regression coverage must include ${caseName}`);
 }
 const accountDocs = readFileSync("WORKFLOW_ACCOUNTS.md", "utf8");
-for (const secretName of ["PIONEX_API_KEY_2", "PIONEX_API_SECRET_2"]) {
+for (const secretName of ["PIONEX_API_KEY_0", "PIONEX_API_SECRET_0"]) {
   assert.ok(accountDocs.includes(secretName),
     `account setup documentation must list ${secretName}`);
 }
