@@ -9,6 +9,7 @@ This repository automates a real Pionex futures-grid restarter. Treat every chan
    - [RESTART_DEFAULTS.md](./RESTART_DEFAULTS.md) — take-profit / stop-loss value-and-type rules.
    - [LEVERAGE_FALLBACK.md](./LEVERAGE_FALLBACK.md) — investment maximum, leverage fallback, and spending precision.
    - [SCHEDULE_RELIABILITY.md](./SCHEDULE_RELIABILITY.md) — historical scheduling observations and constraints.
+   - [WORKFLOW_ACCOUNTS.md](./WORKFLOW_ACCOUNTS.md) — API secret names and per-account workflow behavior.
 3. Read [SECURITY_REVIEW.md](./SECURITY_REVIEW.md) before changing any workflow, exchange request, or create/retry behavior.
 4. Inspect current source, tests, and workflow YAML on the target branch. Do not assume an old incident note, previous agent report, or commit description still matches current code.
 
@@ -63,3 +64,4 @@ This repository automates a real Pionex futures-grid restarter. Treat every chan
 - Unknown bot types or missing close timestamps must not be treated as known futures-grid records.
 - Treat a create POST as non-idempotent. Never retry a transient/timeout create result automatically; report an ambiguous outcome and let read-only order discovery resolve it.
 - Assume this repository's Actions logs and artifacts are public while the repository is public. Do not print or upload account-specific balances, position identifiers, settlement amounts, or full PnL payloads.
+
