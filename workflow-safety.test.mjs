@@ -153,12 +153,16 @@ assert.match(accountEnableHelper, /environment\.PIONEX_ACCOUNT_ENABLED === "1"/,
   "the outbound API gate must enable an account only for the exact string 1");
 assert.match(accountEnableHelper, /assertPionexAccountEnabled\(environment\)/,
   "every Pionex HTTP request must pass through the fail-closed account guard");
-assert.match(live, /account_enabled:\s*\$\{\{\s*vars\.PIONEX_ACCOUNT_1_ENABLED\s*\}\}/,
-  "account 1 must be controlled by its own GitHub Actions variable");
-assert.match(live, /account_enabled:\s*\$\{\{\s*vars\.PIONEX_ACCOUNT_2_ENABLED\s*\}\}/,
-  "account 2 must be controlled by its own GitHub Actions variable");
-assert.match(accountWorkflow, /ACCOUNT_ENABLED:\s*\$\{\{\s*inputs\.account_enabled\s*\}\}/,
-  "the reusable workflow must receive the account-specific enable value");
+assert.match(live, /PIONEX_ACCOUNT_ENABLED:\s*\$\{\{\s*secrets\.PIONEX_ACCOUNT_1_ENABLED\s*\}\}/,
+  "account 1 must be controlled by its own GitHub Actions repository secret");
+assert.match(live, /PIONEX_ACCOUNT_ENABLED:\s*\$\{\{\s*secrets\.PIONEX_ACCOUNT_2_ENABLED\s*\}\}/,
+  "account 2 must be controlled by its own GitHub Actions repository secret");
+assert.match(accountWorkflow, /PIONEX_ACCOUNT_ENABLED:\s*\n\s+required:\s+false/,
+  "the reusable workflow must accept the account enable secret as optional and fail closed when absent");
+assert.match(accountWorkflow, /ACCOUNT_ENABLED:\s*\$\{\{\s*secrets\.PIONEX_ACCOUNT_ENABLED\s*\}\}/,
+  "the reusable workflow must compare its received account enable secret");
+assert.doesNotMatch(accountWorkflow, /inputs\.account_enabled|repository variable/,
+  "the reusable workflow must not retain the old variable-based account switch");
 assert.match(accountWorkflow, /if \[ "\$ACCOUNT_ENABLED" = "1" \]/,
   "the Actions gate must use exact string equality, not truthiness");
 assert.match(accountWorkflow,
@@ -178,15 +182,15 @@ for (const gateway of ["hv-gate.mjs", "pionex-restarter.mjs", "inspect-running-s
     `${gateway} must not bypass the account guard with direct fetch`);
 }
 const stopAuditWorkflow = workflowText.get("stop-config-audit.yml");
-assert.match(stopAuditWorkflow, /if: vars\.PIONEX_ACCOUNT_1_ENABLED == '1'/,
-  "the read-only stop audit job must require account 1 to be exactly enabled");
-assert.match(stopAuditWorkflow, /PIONEX_ACCOUNT_ENABLED:\s*\$\{\{\s*vars\.PIONEX_ACCOUNT_1_ENABLED\s*\}\}/,
-  "the stop audit request process must receive account 1's enable flag");
+assert.match(stopAuditWorkflow, /id: account_enabled[\s\S]*?ACCOUNT_ENABLED:\s*\$\{\{\s*secrets\.PIONEX_ACCOUNT_1_ENABLED\s*\}\}[\s\S]*?if \[ "\$ACCOUNT_ENABLED" = "1" \]/,
+  "the read-only stop audit must compare the exact account 1 repository secret before any Pionex request");
+assert.match(stopAuditWorkflow, /if: steps\.account_enabled\.outputs\.enabled == 'true'[\s\S]*?PIONEX_ACCOUNT_ENABLED:\s*\$\{\{\s*secrets\.PIONEX_ACCOUNT_1_ENABLED\s*\}\}/,
+  "the stop audit request process must receive the same account 1 secret and only run after its gate");
 const hvRegressionWorkflow = workflowText.get("hv-regression.yml");
-assert.match(hvRegressionWorkflow, /if: vars\.PIONEX_ACCOUNT_1_ENABLED == '1'/,
-  "the live read-only HV regression job must require account 1 to be exactly enabled");
-assert.match(hvRegressionWorkflow, /PIONEX_ACCOUNT_ENABLED:\s*\$\{\{\s*vars\.PIONEX_ACCOUNT_1_ENABLED\s*\}\}/,
-  "the HV regression request process must receive account 1's enable flag");
+assert.match(hvRegressionWorkflow, /id: account_enabled[\s\S]*?ACCOUNT_ENABLED:\s*\$\{\{\s*secrets\.PIONEX_ACCOUNT_1_ENABLED\s*\}\}[\s\S]*?if \[ "\$ACCOUNT_ENABLED" = "1" \]/,
+  "the read-only HV regression must compare the exact account 1 repository secret before any Pionex request");
+assert.match(hvRegressionWorkflow, /if: steps\.account_enabled\.outputs\.enabled == 'true'[\s\S]*?PIONEX_ACCOUNT_ENABLED:\s*\$\{\{\s*secrets\.PIONEX_ACCOUNT_1_ENABLED\s*\}\}/,
+  "the HV regression request process must receive the same account 1 secret and only run after its gate");
 const accountTest = readFileSync("pionex-account-enabled.test.mjs", "utf8");
 for (const value of ["undefined,", '"0"', '"true"', '"yes"', '" 1"', '"1 "']) {
   assert.ok(accountTest.includes(value),
