@@ -1,4 +1,5 @@
 import { BOT_ORDER_STATUS, fetchBotOrders } from "./pionex-bot-orders.mjs";
+import { pionexFetch } from "./pionex-account-enabled.mjs";
 import { decideProfitability, evaluateSettlement } from "./settlement-accounting.mjs";
 
 // Pionex futures-grid restarter — GitHub Actions / Node 22
@@ -1850,7 +1851,7 @@ async function pionex(method, path, query = "", body = "", signed = true) {
     url = query ? `https://api.pionex.com${path}?${query}` : `https://api.pionex.com${path}`;
   }
   if (body) headers["Content-Type"] = "application/json";
-  const res = await fetch(url, {
+  const res = await pionexFetch(url, {
     method,
     headers,
     body: body || undefined,
