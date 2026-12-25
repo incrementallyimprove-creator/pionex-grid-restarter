@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "inspect-running-stops.mjs"
+      - "pionex-account-enabled.mjs"
       - "pionex-restarter.mjs"
       - ".github/workflows/stop-config-audit.yml"
   workflow_dispatch:
@@ -18,6 +19,7 @@ concurrency:
 
 jobs:
   audit:
+    if: vars.PIONEX_ACCOUNT_1_ENABLED == '1'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -31,6 +33,7 @@ jobs:
         run: node --check inspect-running-stops.mjs
       - name: Read-only stop configuration audit
         env:
+          PIONEX_ACCOUNT_ENABLED: ${{ vars.PIONEX_ACCOUNT_1_ENABLED }}
           PIONEX_API_KEY: ${{ secrets.PIONEX_API_KEY }}
           PIONEX_API_SECRET: ${{ secrets.PIONEX_API_SECRET }}
         run: node inspect-running-stops.mjs
