@@ -19,7 +19,6 @@ concurrency:
 
 jobs:
   audit:
-    if: vars.PIONEX_ACCOUNT_1_ENABLED == '1'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -31,9 +30,23 @@ jobs:
           node-version: "22"
       - name: Syntax check
         run: node --check inspect-running-stops.mjs
-      - name: Read-only stop configuration audit
+      - name: Exact account enable secret gate
+        id: account_enabled
         env:
-          PIONEX_ACCOUNT_ENABLED: ${{ vars.PIONEX_ACCOUNT_1_ENABLED }}
+          ACCOUNT_ENABLED: ${{ secrets.PIONEX_ACCOUNT_1_ENABLED }}
+        shell: bash
+        run: |
+          if [ "$ACCOUNT_ENABLED" = "1" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "Account 1 explicitly enabled for the read-only stop audit."
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "Read-only stop audit skipped; PIONEX_ACCOUNT_1_ENABLED secret must be exactly 1."
+          fi
+      - name: Read-only stop configuration audit
+        if: steps.account_enabled.outputs.enabled == 'true'
+        env:
+          PIONEX_ACCOUNT_ENABLED: ${{ secrets.PIONEX_ACCOUNT_1_ENABLED }}
           PIONEX_API_KEY: ${{ secrets.PIONEX_API_KEY }}
           PIONEX_API_SECRET: ${{ secrets.PIONEX_API_SECRET }}
         run: node inspect-running-stops.mjs
