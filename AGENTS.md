@@ -36,10 +36,13 @@ This repository automates a real Pionex futures-grid restarter. Treat every chan
    node --check settlement-accounting.mjs
    node --check hv-gate.mjs
    node --check inspect-running-stops.mjs
+   node --check pionex-account-enabled.mjs
+   node --check pionex-account-enabled.test.mjs
    node --check workflow-safety.test.mjs
    node pionex-restarter.mjs --self-test
    node pionex-bot-orders.test.mjs
    node settlement-accounting.test.mjs
+   node pionex-account-enabled.test.mjs
    node workflow-safety.test.mjs
    ~~~
 6. Inspect the final diff and confirm no workflow, schedule, secret, credential, or unrelated trading behavior changed. For documentation-only changes, still check links, commands, workflow names, and claims against the current repository.
