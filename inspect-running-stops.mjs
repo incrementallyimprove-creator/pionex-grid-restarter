@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto";
 import { BOT_ORDER_STATUS, fetchBotOrders } from "./pionex-bot-orders.mjs";
+import { pionexFetch } from "./pionex-account-enabled.mjs";
 
 const API_KEY = process.env.PIONEX_API_KEY;
 const API_SECRET = process.env.PIONEX_API_SECRET;
@@ -32,7 +33,7 @@ function signature(method, path, query = "", body = "") {
 async function pionex(method, path, query = "", body = "") {
   await waitForGap();
   const { queryString, digest } = signature(method, path, query, body);
-  const response = await fetch("https://api.pionex.com" + path + queryString, {
+  const response = await pionexFetch("https://api.pionex.com" + path + queryString, {
     method,
     headers: {
       "PIONEX-KEY": API_KEY,

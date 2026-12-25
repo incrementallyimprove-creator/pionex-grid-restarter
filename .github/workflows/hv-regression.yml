@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "hv-gate.mjs"
+      - "pionex-account-enabled.mjs"
       - "pionex-restarter.mjs"
       - "pionex-bot-orders.mjs"
       - "pionex-bot-orders.test.mjs"
@@ -26,6 +27,8 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: "22"
+      - name: Account enable guard regression tests
+        run: node pionex-account-enabled.test.mjs
       - name: Bot-order API regression tests
         run: node pionex-bot-orders.test.mjs
       - name: Settlement accounting regression tests
@@ -37,6 +40,7 @@ jobs:
 
   hv_read_only:
     needs: tests
+    if: vars.PIONEX_ACCOUNT_1_ENABLED == '1'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -48,6 +52,7 @@ jobs:
           node-version: "22"
       - name: Read-only HV gate verification against Pionex
         env:
+          PIONEX_ACCOUNT_ENABLED: ${{ vars.PIONEX_ACCOUNT_1_ENABLED }}
           PIONEX_API_KEY: ${{ secrets.PIONEX_API_KEY }}
           PIONEX_API_SECRET: ${{ secrets.PIONEX_API_SECRET }}
           HV_THRESHOLD: "21"

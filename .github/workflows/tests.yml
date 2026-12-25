@@ -33,6 +33,8 @@ jobs:
           node --check hv-gate.mjs
           node --check inspect-running-stops.mjs
           node --check pionex-account-config.mjs
+          node --check pionex-account-enabled.mjs
+          node --check pionex-account-enabled.test.mjs
           node --check pionex-account-config.test.mjs
           node --check workflow-safety.test.mjs
       - name: Restarter self-tests
@@ -44,6 +46,9 @@ jobs:
 
       - name: Account credential configuration tests
         run: node pionex-account-config.test.mjs
+
+      - name: Exact account enable gate tests
+        run: node pionex-account-enabled.test.mjs
 
       - name: Workflow safety policy tests
         run: node workflow-safety.test.mjs

@@ -148,5 +148,54 @@ assert.ok(!stopAuditSource.includes("lossStop: data.lossStop") &&
   !stopAuditSource.includes("profitStop: data.profitStop"),
   "public stop-audit output must not publish per-bot stop values or strategy settings");
 
+const accountEnableHelper = readFileSync("pionex-account-enabled.mjs", "utf8");
+assert.match(accountEnableHelper, /environment\.PIONEX_ACCOUNT_ENABLED === "1"/,
+  "the outbound API gate must enable an account only for the exact string 1");
+assert.match(accountEnableHelper, /assertPionexAccountEnabled\(environment\)/,
+  "every Pionex HTTP request must pass through the fail-closed account guard");
+assert.match(live, /account_enabled:\s*\$\{\{\s*vars\.PIONEX_ACCOUNT_1_ENABLED\s*\}\}/,
+  "account 1 must be controlled by its own GitHub Actions variable");
+assert.match(live, /account_enabled:\s*\$\{\{\s*vars\.PIONEX_ACCOUNT_2_ENABLED\s*\}\}/,
+  "account 2 must be controlled by its own GitHub Actions variable");
+assert.match(accountWorkflow, /ACCOUNT_ENABLED:\s*\$\{\{\s*inputs\.account_enabled\s*\}\}/,
+  "the reusable workflow must receive the account-specific enable value");
+assert.match(accountWorkflow, /if \[ "\$ACCOUNT_ENABLED" = "1" \]/,
+  "the Actions gate must use exact string equality, not truthiness");
+assert.match(accountWorkflow,
+  /if: steps\.account_enabled\.outputs\.enabled == 'true'\s+id: credentials/,
+  "credential validation must be skipped when an account is disabled");
+assert.match(accountWorkflow,
+  /steps\.account_enabled\.outputs\.enabled == 'true' && steps\.credentials\.outputs\.configured == 'true'/,
+  "the HV gate must be skipped when an account is disabled");
+assert.match(accountWorkflow,
+  /steps\.account_enabled\.outputs\.enabled == 'true' && steps\.hv_gate\.outputs\.allowed == 'true'/,
+  "the restarter must be skipped when an account is disabled");
+for (const gateway of ["hv-gate.mjs", "pionex-restarter.mjs", "inspect-running-stops.mjs"]) {
+  const source = readFileSync(gateway, "utf8");
+  assert.match(source, /pionexFetch\s*\(/,
+    `${gateway} must use the centralized guarded Pionex HTTP function`);
+  assert.doesNotMatch(source, /\bfetch\s*\(/,
+    `${gateway} must not bypass the account guard with direct fetch`);
+}
+const stopAuditWorkflow = workflowText.get("stop-config-audit.yml");
+assert.match(stopAuditWorkflow, /if: vars\.PIONEX_ACCOUNT_1_ENABLED == '1'/,
+  "the read-only stop audit job must require account 1 to be exactly enabled");
+assert.match(stopAuditWorkflow, /PIONEX_ACCOUNT_ENABLED:\s*\$\{\{\s*vars\.PIONEX_ACCOUNT_1_ENABLED\s*\}\}/,
+  "the stop audit request process must receive account 1's enable flag");
+const hvRegressionWorkflow = workflowText.get("hv-regression.yml");
+assert.match(hvRegressionWorkflow, /if: vars\.PIONEX_ACCOUNT_1_ENABLED == '1'/,
+  "the live read-only HV regression job must require account 1 to be exactly enabled");
+assert.match(hvRegressionWorkflow, /PIONEX_ACCOUNT_ENABLED:\s*\$\{\{\s*vars\.PIONEX_ACCOUNT_1_ENABLED\s*\}\}/,
+  "the HV regression request process must receive account 1's enable flag");
+const accountTest = readFileSync("pionex-account-enabled.test.mjs", "utf8");
+for (const value of ["undefined,", '"0"', '"true"', '"yes"', '" 1"', '"1 "']) {
+  assert.ok(accountTest.includes(value),
+    `account enable tests must include disabled value ${value}`);
+}
+for (const variableName of ["PIONEX_ACCOUNT_1_ENABLED", "PIONEX_ACCOUNT_2_ENABLED"]) {
+  assert.ok(accountDocs.includes(variableName),
+    `account setup documentation must list ${variableName}`);
+}
+
 console.log("workflow safety policy tests ok");
 
