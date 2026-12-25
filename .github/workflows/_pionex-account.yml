@@ -7,6 +7,11 @@ on:
         description: Non-secret label used in the Actions summary.
         required: true
         type: string
+      account_enabled:
+        description: The corresponding repository variable; only the exact string "1" enables this account.
+        required: false
+        type: string
+        default: "0"
     secrets:
       PIONEX_API_KEY:
         required: false
@@ -20,6 +25,7 @@ permissions:
 
 env:
   HV_THRESHOLD: "21"
+  PIONEX_ACCOUNT_ENABLED: ${{ inputs.account_enabled }}
 
 jobs:
   run:
@@ -34,7 +40,23 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Exact account enable gate
+        id: account_enabled
+        env:
+          ACCOUNT_LABEL: ${{ inputs.account_label }}
+          ACCOUNT_ENABLED: ${{ inputs.account_enabled }}
+        shell: bash
+        run: |
+          if [ "$ACCOUNT_ENABLED" = "1" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "$ACCOUNT_LABEL: explicitly enabled."
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "$ACCOUNT_LABEL: skipped; its enable variable must be exactly 1."
+          fi
+
       - name: Check API credential pair
+        if: steps.account_enabled.outputs.enabled == 'true'
         id: credentials
         env:
           ACCOUNT_LABEL: ${{ inputs.account_label }}
@@ -61,7 +83,7 @@ jobs:
 
       - name: HV safety gate
         id: hv_gate
-        if: steps.credentials.outputs.configured == 'true'
+        if: steps.account_enabled.outputs.enabled == 'true' && steps.credentials.outputs.configured == 'true'
         env:
           ACCOUNT_LABEL: ${{ inputs.account_label }}
           PIONEX_API_KEY: ${{ secrets.PIONEX_API_KEY }}
@@ -94,7 +116,7 @@ jobs:
 
       - name: Run restarter
         id: restarter
-        if: steps.hv_gate.outputs.allowed == 'true'
+        if: steps.account_enabled.outputs.enabled == 'true' && steps.hv_gate.outputs.allowed == 'true'
         env:
           ACCOUNT_LABEL: ${{ inputs.account_label }}
           PIONEX_API_KEY: ${{ secrets.PIONEX_API_KEY }}
@@ -120,6 +142,7 @@ jobs:
         if: always()
         env:
           ACCOUNT_LABEL: ${{ inputs.account_label }}
+          ACCOUNT_ENABLED: ${{ steps.account_enabled.outputs.enabled }}
           ACCOUNT_CONFIGURED: ${{ steps.credentials.outputs.configured }}
           CREDENTIAL_REASON: ${{ steps.credentials.outputs.reason }}
           HV_ALLOWED: ${{ steps.hv_gate.outputs.allowed }}
@@ -133,7 +156,9 @@ jobs:
             echo "- **Run:** [#${{ github.run_number }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})"
             echo ""
 
-            if [ "$ACCOUNT_CONFIGURED" != "true" ]; then
+            if [ "$ACCOUNT_ENABLED" != "true" ]; then
+              echo "**Result:** Skipped — this account is disabled. Its corresponding GitHub Actions variable must be exactly `1` to permit Pionex requests."
+            elif [ "$ACCOUNT_CONFIGURED" != "true" ]; then
               if [ "$CREDENTIAL_REASON" = "duplicate_key" ]; then
                 echo "**Result:** Skipped — account 2 uses the same API key as account 1. Configure a distinct account 2 key."
               else
