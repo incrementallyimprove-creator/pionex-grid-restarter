@@ -1,21 +1,43 @@
 # Pionex workflow account setup
 
-The live workflow can run the restarter for two Pionex API accounts. It uses
-separate credential pairs and runs the accounts sequentially so duplicated
-credentials cannot start two account jobs at the same time.
+The live workflow runs the restarter for two independent Pionex API accounts.
+Each account has its own explicit enable variable and its own API credential
+pair. Account 1 and account 2 are evaluated independently.
 
-## Secrets
+## Exact account enable variables
 
-Add GitHub Actions repository secrets under **Settings → Secrets and variables
-→ Actions → Repository secrets**. Keep the existing account 1 names:
+Add GitHub Actions **repository variables** under **Settings → Secrets and
+variables → Actions → Repository variables**:
+
+| Account | Variable | Exact value required to enable |
+| --- | --- | --- |
+| Account 1 | `PIONEX_ACCOUNT_1_ENABLED` | `1` |
+| Account 2 | `PIONEX_ACCOUNT_2_ENABLED` | `1` |
+
+An account is enabled if and only if its corresponding variable is the exact
+string `1`. Every other value disables that account: `0`, `true`, `yes`,
+an empty value, a missing variable, whitespace, or any other text. There is no
+truthy parsing or fallback. The two variables do not affect each other.
+
+The workflow checks the variable before credential validation or either
+Pionex process. The Node.js request gateway independently checks the same
+per-run value immediately before every outbound Pionex HTTP request. This
+covers the HV gate, restarter, and read-only stop-audit request paths. The
+read-only stop-audit and HV-regression jobs also require account 1 to be
+explicitly enabled before starting. A disabled account makes zero Pionex API
+requests.
+
+## API credential secrets
+
+Configure API credentials separately under **Settings → Secrets and variables
+→ Actions → Repository secrets**:
 
 | Account | API key secret | API secret secret | Required |
 | --- | --- | --- | --- |
 | Account 1 (existing) | `PIONEX_API_KEY` | `PIONEX_API_SECRET` | Optional as a pair |
-| Account 2 (new) | `PIONEX_API_KEY_0` | `PIONEX_API_SECRET_0` | Optional as a pair |
+| Account 2 (existing) | `PIONEX_API_KEY_0` | `PIONEX_API_SECRET_0` | Optional as a pair |
 
-To activate account 2, add both `PIONEX_API_KEY_0` and
-`PIONEX_API_SECRET_0` with credentials for the second Pionex account. Do not
+Both credential values must be present for an enabled account to run. Do not
 put credential values in this repository, workflow files, or issue comments.
 The account 2 API key must differ from the account 1 key; an identical key is
 skipped before making API requests.
