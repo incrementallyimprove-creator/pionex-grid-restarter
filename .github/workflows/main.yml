@@ -34,6 +34,7 @@ jobs:
           node pionex-bot-orders.test.mjs
           node settlement-accounting.test.mjs
           node pionex-account-config.test.mjs
+          node pionex-account-enabled.test.mjs
           node workflow-safety.test.mjs
 
   account_1:
