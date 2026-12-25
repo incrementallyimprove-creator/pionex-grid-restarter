@@ -42,6 +42,7 @@ jobs:
     uses: $/.github/workflows/_pionex-account.yml
     with:
       account_label: "Account 1"
+      account_enabled: ${{ vars.PIONEX_ACCOUNT_1_ENABLED }}
     secrets:
       PIONEX_API_KEY: ${{ secrets.PIONEX_API_KEY }}
       PIONEX_API_SECRET: ${{ secrets.PIONEX_API_SECRET }}
@@ -55,6 +56,7 @@ jobs:
     uses: $/.github/workflows/_pionex-account.yml
     with:
       account_label: "Account 2"
+      account_enabled: ${{ vars.PIONEX_ACCOUNT_2_ENABLED }}
     secrets:
       PIONEX_API_KEY: ${{ secrets.PIONEX_API_KEY_0 }}
       PIONEX_API_SECRET: ${{ secrets.PIONEX_API_SECRET_0 }}
