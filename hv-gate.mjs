@@ -1,4 +1,5 @@
 import { BOT_ORDER_STATUS, fetchBotOrders } from "./pionex-bot-orders.mjs";
+import { pionexFetch } from "./pionex-account-enabled.mjs";
 
 // TradingView-matched HV safety gate for the futures-grid restarter.
 //
@@ -72,7 +73,7 @@ async function request(method, path, query = "", body = "", signed = true) {
   }
   if (body) headers["Content-Type"] = "application/json";
 
-  const res = await fetch(url, {
+  const res = await pionexFetch(url, {
     method,
     headers,
     body: body || undefined,
