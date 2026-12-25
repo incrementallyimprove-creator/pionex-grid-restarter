@@ -1,31 +1,37 @@
 # Pionex workflow account setup
 
 The live workflow runs the restarter for two independent Pionex API accounts.
-Each account has its own explicit enable variable and its own API credential
+Each account has its own explicit enable secret and its own API credential
 pair. Account 1 and account 2 are evaluated independently.
 
-## Exact account enable variables
+## Exact account enable secrets
 
-Add GitHub Actions **repository variables** under **Settings → Secrets and
-variables → Actions → Repository variables**:
+Add GitHub Actions **repository secrets** under **Settings → Secrets and
+variables → Actions → Repository secrets**:
 
-| Account | Variable | Exact value required to enable |
+| Account | Secret | Exact value required to enable |
 | --- | --- | --- |
 | Account 1 | `PIONEX_ACCOUNT_1_ENABLED` | `1` |
 | Account 2 | `PIONEX_ACCOUNT_2_ENABLED` | `1` |
 
-An account is enabled if and only if its corresponding variable is the exact
+An account is enabled if and only if its corresponding secret is the exact
 string `1`. Every other value disables that account: `0`, `true`, `yes`,
-an empty value, a missing variable, whitespace, or any other text. There is no
-truthy parsing or fallback. The two variables do not affect each other.
+an empty value, a missing secret, whitespace, or any other text. There is no
+truthy parsing or fallback. The two secrets do not affect each other.
 
-The workflow checks the variable before credential validation or either
-Pionex process. The Node.js request gateway independently checks the same
-per-run value immediately before every outbound Pionex HTTP request. This
-covers the HV gate, restarter, and read-only stop-audit request paths. The
-read-only stop-audit and HV-regression jobs also require account 1 to be
-explicitly enabled before starting. A disabled account makes zero Pionex API
-requests.
+The live workflow passes each account's secret to the reusable account runner.
+That runner compares the secret using exact string equality before credential
+validation, the HV gate, or the restarter. The Node.js request gateway
+independently checks the same per-run value immediately before every outbound
+Pionex HTTP request. This covers the HV gate, restarter, and read-only
+stop-audit request paths.
+
+GitHub Actions does not permit secrets directly in `if:` expressions. The
+read-only stop-audit and HV-regression workflows therefore compare the secret
+in a dedicated shell gate step and condition their Pionex-request steps on
+that gate's output. Their offline syntax and regression tests still run when
+the account is disabled. A disabled or missing secret makes zero Pionex API
+requests in the corresponding path.
 
 ## API credential secrets
 
@@ -44,10 +50,12 @@ skipped before making API requests.
 
 ## Account behavior
 
-- If both values for an account are absent, its workflow job reports a skip and
+- If the account enable secret is missing or is not exactly `1`, its Pionex
+  request steps are skipped before credential validation or API access.
+- If both API credential values for an enabled account are absent, its
+  workflow reports a skip and makes no Pionex API requests.
+- If only one API credential value is present, that account is skipped and
   makes no Pionex API requests.
-- If only one value is present, that account is skipped and makes no Pionex API
-  requests.
 - If account 2's API key matches account 1's key, account 2 is skipped without
   an API request so one Pionex key cannot run twice in the same dispatch.
 - A complete pair is checked by that account's own HV gate. Invalid or
@@ -73,4 +81,3 @@ checks do not use Pionex credentials. The live workflow is `workflow_dispatch`
 only and is normally invoked by the existing external dispatcher; never
 manually dispatch it for testing. A successful local or tests-only run verifies
 code and workflow policy, not Pionex credential validity or live bot creation.
-

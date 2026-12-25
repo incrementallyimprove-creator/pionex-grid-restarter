@@ -40,7 +40,6 @@ jobs:
 
   hv_read_only:
     needs: tests
-    if: vars.PIONEX_ACCOUNT_1_ENABLED == '1'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -50,9 +49,23 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: "22"
-      - name: Read-only HV gate verification against Pionex
+      - name: Exact account enable secret gate
+        id: account_enabled
         env:
-          PIONEX_ACCOUNT_ENABLED: ${{ vars.PIONEX_ACCOUNT_1_ENABLED }}
+          ACCOUNT_ENABLED: ${{ secrets.PIONEX_ACCOUNT_1_ENABLED }}
+        shell: bash
+        run: |
+          if [ "$ACCOUNT_ENABLED" = "1" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "Account 1 explicitly enabled for read-only HV verification."
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "Read-only HV verification skipped; PIONEX_ACCOUNT_1_ENABLED secret must be exactly 1."
+          fi
+      - name: Read-only HV gate verification against Pionex
+        if: steps.account_enabled.outputs.enabled == 'true'
+        env:
+          PIONEX_ACCOUNT_ENABLED: ${{ secrets.PIONEX_ACCOUNT_1_ENABLED }}
           PIONEX_API_KEY: ${{ secrets.PIONEX_API_KEY }}
           PIONEX_API_SECRET: ${{ secrets.PIONEX_API_SECRET }}
           HV_THRESHOLD: "21"

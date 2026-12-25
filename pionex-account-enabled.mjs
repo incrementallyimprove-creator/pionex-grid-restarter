@@ -5,7 +5,7 @@ export function isPionexAccountEnabled(environment = process.env) {
 export function assertPionexAccountEnabled(environment = process.env) {
   if (!isPionexAccountEnabled(environment)) {
     throw new Error(
-      'Pionex API access is disabled: the account enable variable must be exactly "1".',
+      'Pionex API access is disabled: the account enable secret must be exactly "1".',
     );
   }
 }
