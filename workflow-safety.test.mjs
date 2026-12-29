@@ -37,14 +37,25 @@ assert.match(live, /PIONEX_API_KEY: \$\{\{ secrets\.PIONEX_API_KEY_0 \}\}/,
   "account 2 must use a separate optional API key secret");
 assert.match(live, /PIONEX_API_SECRET: \$\{\{ secrets\.PIONEX_API_SECRET_0 \}\}/,
   "account 2 must use a separate optional API secret");
+assert.match(live, /PIONEX_ACCOUNT_ENABLED: \\$\\{\\{ secrets\\.PIONEX_ACCOUNT_3_ENABLED \\}\\}/,
+  "account 3 must have its own exact enable secret");
 assert.match(live, /PIONEX_PEER_1_API_KEY: \$\{\{ secrets\.PIONEX_API_KEY \}\}/,
   "peer API keys must be passed only to the non-logging duplicate-key guard");
 assert.match(live, /PIONEX_PEER_2_API_KEY: \$\{\{ secrets\.PIONEX_API_KEY_1 \}\}/,
   "the third account's key must be included in peer duplicate checks");
 for (const account of ["account_1", "account_2", "account_3"]) {
-  const block = live.slice(live.indexOf(`  ${account}:`));
-  assert.match(block, /needs:\s*tests/,
-    `${account} must depend only on the common offline tests gate`);
+  const start = live.indexOf(`  ${account}:`);
+  assert.ok(start >= 0, `${account} must exist`);
+  const laterJob = ["account_1", "account_2", "account_3"]
+    .filter((name) => name !== account)
+    .map((name) => live.indexOf(`  ${name}:`, start + 1))
+    .filter((index) => index >= 0);
+  const end = laterJob.length ? Math.min(...laterJob) : live.length;
+  const block = live.slice(start, end);
+  assert.match(block, /^    needs:\s*tests\s*$/m,
+    `${account} must depend only on the shared offline tests gate`);
+  assert.doesNotMatch(block, /needs:\s*\[?tests,\s*account_/,
+    `${account} must not wait for another account job`);
 }
 assert.match(live,
   /account_2:[\s\S]*?needs:\s*tests[\s\S]*?if:\s*\$\{\{\s*always\(\)\s*&&\s*needs\.tests\.result\s*==\s*'success'\s*\}\}/,
@@ -115,6 +126,12 @@ assert.match(restarterSource, /resolveInvestmentLimit/,
   "the production restarter must use the tested exchange maximum decision helper");
 assert.match(restarterSource, /investmentBudget/,
   "precision retries must preserve the capped investment budget instead of restoring all free funds");
+assert.match(restarterSource, /INVESTMENT_SAFETY_BUFFER_BPS = 1000/,
+  "the one-times exchange maximum must use an exact 10% safety buffer");
+assert.match(restarterSource, /MAX_ONE_X_CAP_ADJUSTMENTS/,
+  "one-times cap revalidation must be bounded and fail closed");
+assert.match(restarterSource, /oneXInvestmentSafetyCap/,
+  "the applied one-times investment cap must be auditable in the internal run result");
 assert.match(testsWorkflow, /node --check pionex-account-config\.mjs/,
   "the tests-only workflow must syntax-check the account credential helper");
 
@@ -192,6 +209,8 @@ assert.match(live, /PIONEX_ACCOUNT_ENABLED:\s*\$\{\{\s*secrets\.PIONEX_ACCOUNT_2
   "account 2 must be controlled by its own GitHub Actions repository secret");
 assert.match(accountWorkflow, /PIONEX_ACCOUNT_ENABLED:\s*\n\s+required:\s+false/,
   "the reusable workflow must accept the account enable secret as optional and fail closed when absent");
+assert.match(accountWorkflow, /PIONEX_PEER_1_ENABLED:\\s*\\n\\s+required:\\s+false/);
+assert.match(accountWorkflow, /PIONEX_PEER_2_ENABLED:\\s*\\n\\s+required:\\s+false/);
 assert.match(accountWorkflow, /ACCOUNT_ENABLED:\s*\$\{\{\s*secrets\.PIONEX_ACCOUNT_ENABLED\s*\}\}/,
   "the reusable workflow must compare its received account enable secret");
 assert.doesNotMatch(accountWorkflow, /inputs\.account_enabled|repository variable/,
@@ -234,5 +253,12 @@ for (const variableName of ["PIONEX_ACCOUNT_1_ENABLED", "PIONEX_ACCOUNT_2_ENABLE
     `account setup documentation must list ${variableName}`);
 }
 
+const accountConfigSource = readFileSync("pionex-account-config.mjs", "utf8");
+assert.match(accountConfigSource, /hasDistinctApiKeyFromEnabledPeers/,
+  "credential preflight must compare enabled peer account keys");
+assert.match(accountConfigSource, /PIONEX_PEER_/,
+  "credential preflight must inspect peer enable flags and keys");
+assert.match(live, /PIONEX_ACCOUNT_3_ENABLED/,
+  "the third account enable secret must be passed into the live workflow");
 console.log("workflow safety policy tests ok");
 
