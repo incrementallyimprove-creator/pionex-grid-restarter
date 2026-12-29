@@ -34,9 +34,12 @@ jobs:
           node pionex-bot-orders.test.mjs
           node settlement-accounting.test.mjs
           node pionex-account-config.test.mjs
+          node investment-cap.test.mjs
           node pionex-account-enabled.test.mjs
           node workflow-safety.test.mjs
 
+  # All account jobs depend only on offline tests. They deliberately have no
+  # account-to-account needs edges, so a failed account cannot block its peers.
   account_1:
     name: Pionex account 1 (existing credentials)
     needs: tests
@@ -47,12 +50,14 @@ jobs:
       PIONEX_ACCOUNT_ENABLED: ${{ secrets.PIONEX_ACCOUNT_1_ENABLED }}
       PIONEX_API_KEY: ${{ secrets.PIONEX_API_KEY }}
       PIONEX_API_SECRET: ${{ secrets.PIONEX_API_SECRET }}
+      PIONEX_PEER_1_ENABLED: ${{ secrets.PIONEX_ACCOUNT_2_ENABLED }}
+      PIONEX_PEER_1_API_KEY: ${{ secrets.PIONEX_API_KEY_0 }}
+      PIONEX_PEER_2_ENABLED: ${{ secrets.PIONEX_ACCOUNT_3_ENABLED }}
+      PIONEX_PEER_2_API_KEY: ${{ secrets.PIONEX_API_KEY_1 }}
 
   account_2:
     name: Pionex account 2 (optional)
-    needs: [tests, account_1]
-    # Keep accounts serialized in case the same credentials were entered twice.
-    # Still run account 2 when account 1 has a credential or API failure.
+    needs: tests
     if: ${{ always() && needs.tests.result == 'success' }}
     uses: $/.github/workflows/_pionex-account.yml
     with:
@@ -61,5 +66,23 @@ jobs:
       PIONEX_ACCOUNT_ENABLED: ${{ secrets.PIONEX_ACCOUNT_2_ENABLED }}
       PIONEX_API_KEY: ${{ secrets.PIONEX_API_KEY_0 }}
       PIONEX_API_SECRET: ${{ secrets.PIONEX_API_SECRET_0 }}
-      PIONEX_PRIMARY_API_KEY: ${{ secrets.PIONEX_API_KEY }}
+      PIONEX_PEER_1_ENABLED: ${{ secrets.PIONEX_ACCOUNT_1_ENABLED }}
+      PIONEX_PEER_1_API_KEY: ${{ secrets.PIONEX_API_KEY }}
+      PIONEX_PEER_2_ENABLED: ${{ secrets.PIONEX_ACCOUNT_3_ENABLED }}
+      PIONEX_PEER_2_API_KEY: ${{ secrets.PIONEX_API_KEY_1 }}
 
+  account_3:
+    name: Pionex account 3 (optional)
+    needs: tests
+    if: ${{ always() && needs.tests.result == 'success' }}
+    uses: $/.github/workflows/_pionex-account.yml
+    with:
+      account_label: "Account 3"
+    secrets:
+      PIONEX_ACCOUNT_ENABLED: ${{ secrets.PIONEX_ACCOUNT_3_ENABLED }}
+      PIONEX_API_KEY: ${{ secrets.PIONEX_API_KEY_1 }}
+      PIONEX_API_SECRET: ${{ secrets.PIONEX_API_SECRET_1 }}
+      PIONEX_PEER_1_ENABLED: ${{ secrets.PIONEX_ACCOUNT_1_ENABLED }}
+      PIONEX_PEER_1_API_KEY: ${{ secrets.PIONEX_API_KEY }}
+      PIONEX_PEER_2_ENABLED: ${{ secrets.PIONEX_ACCOUNT_2_ENABLED }}
+      PIONEX_PEER_2_API_KEY: ${{ secrets.PIONEX_API_KEY_0 }}
