@@ -3,7 +3,7 @@ function parseNonNegativeDecimal(value) {
     return null;
   }
   const text = String(value).trim();
-  const match = text.match(/^([+]?)(\\d*)(?:\\.(\\d*))?(?:e([+-]?\\d+))?$/i);
+  const match = text.match(/^([+]?)((?:\d+)?)(?:\.(\d*))?(?:e([+-]?\d+))?$/i);
   if (!match || (!match[2] && !match[3])) return null;
 
   const integerPart = match[2] || "";
@@ -11,7 +11,7 @@ function parseNonNegativeDecimal(value) {
   const exponent = Number(match[4] || 0);
   if (!Number.isSafeInteger(exponent) || Math.abs(exponent) > 100) return null;
 
-  const digits = (integerPart + fractionalPart).replace(/^0+(?=\\d)/, "") || "0";
+  const digits = (integerPart + fractionalPart).replace(/^0+(?=\d)/, "") || "0";
   const coefficient = BigInt(digits);
   const scale = fractionalPart.length - exponent;
   if (scale < 0) {
@@ -35,7 +35,6 @@ function formatUnits(units, decimals) {
 
 /**
  * Resolve the exchange investment ceiling without floating-point arithmetic.
- *
  * Above the exact max, leverage is stepped down until minimumLeverage. At
  * minimum leverage only, the maximum is reduced by the configured buffer and
  * floored to the permitted quote precision. The returned cap never exceeds
