@@ -1,6 +1,7 @@
 import { BOT_ORDER_STATUS, fetchBotOrders } from "./pionex-bot-orders.mjs";
 import { pionexFetch } from "./pionex-account-enabled.mjs";
 import { decideProfitability, evaluateSettlement } from "./settlement-accounting.mjs";
+import { resolveInvestmentLimit } from "./investment-cap.mjs";
 
 // Pionex futures-grid restarter — GitHub Actions / Node 22
 //
@@ -13,16 +14,18 @@ import { decideProfitability, evaluateSettlement } from "./settlement-accounting
 //          with invested capital; reconciled net PnL is fallback evidence only.
 //      Stop-loss / liquidation are hard vetoes. Grid Profit and realized-only
 //      fields alone are insufficient for non-TP closes.
-//   3) full free quote balance
+//   3) full free quote balance subject to the verified exchange maximum
+//      and the buffered 1x cap when that maximum is exceeded.
 //   4) recenter on live price, copying the template's grid type:
 //        geometric → preserve top/bottom ratio (same % per grid)
 //        arithmetic → preserve absolute width, UI-symmetric
 //   5) copy the template's grid geometry / TP / SL / trend unchanged.
 //      Preserve its leverage unless full available capital exceeds the
 //      Pionex UI-displayed max_investment from a quote_investment=0,
-//      extra_margin=false range probe; then step leverage down one level and
-//      repeat that UI probe before the full-investment validation.
-//      Never trim the investment or change grid parameters to bypass the cap.
+//      extra_margin=false range probe; step leverage down one level and repeat.
+//      At 1x only, if capital still exceeds the verified maximum, cap this one
+//      bot's investment at 90% of that maximum (floored to accepted precision).
+//      Leave the rest idle; never split it into another bot or reinvest it.
 const FALLBACK_TP = "0.0015"; // +0.15% in Pionex ratio format
 const FALLBACK_SL = "-0.51"; // -51% in Pionex ratio format
 const MIN_GAP_MS = 220;
@@ -30,6 +33,8 @@ const BOT_NOTE = "API: pionex-grid-restarter (GitHub Actions)";
 const MAX_MID_ERR = 0.02; // 2% - altcoin volatility + formatPrice rounding on dense geometric grids
 const MIN_QUOTE_INVEST = 1; // skip create if free quote below this (USDT/USDC)
 const MIN_FUTURES_GRID_LEVERAGE = 1;
+const INVESTMENT_SAFETY_BUFFER_BPS = 1000; // 10% below Pionex's exact UI maximum at 1x.
+const MAX_ONE_X_CAP_ADJUSTMENTS = 3; // Fail closed if repeated exchange validations do not converge.
 const API_REQUEST_TIMEOUT_MS = 20_000;
 // Bound leverage-probe work even if a stale or malformed template reports an
 // absurd leverage value. The exchange remains the authority for actual limits.
@@ -380,9 +385,13 @@ function readFuturesGridInvestmentBounds(checkRaw) {
     checkRaw?.data?.data && typeof checkRaw.data.data === "object"
       ? checkRaw.data.data
       : checkRaw?.data;
+  const minInvestmentRaw = data?.min_investment ?? data?.minInvestment;
+  const maxInvestmentRaw = data?.max_investment ?? data?.maxInvestment;
   return {
-    minInvestment: toNum(data?.min_investment ?? data?.minInvestment),
-    maxInvestment: toNum(data?.max_investment ?? data?.maxInvestment),
+    minInvestment: toNum(minInvestmentRaw),
+    maxInvestment: toNum(maxInvestmentRaw),
+    minInvestmentExact: minInvestmentRaw == null ? null : String(minInvestmentRaw),
+    maxInvestmentExact: maxInvestmentRaw == null ? null : String(maxInvestmentRaw),
   };
 }
 
@@ -2244,6 +2253,8 @@ async function run() {
   // quote_investment spending limit. market.quotePrecision applies to grid prices.
   let investmentPrecision = MAX_QUOTE_INVESTMENT_DECIMALS;
   let investment = roundInvestment(freeNum, quote, investmentPrecision);
+  // The precision fallback must never restore funds excluded by a 1x cap.
+  let investmentBudget = investment;
   const templateSettings = resolveTemplateSettings(d);
   if (!templateSettings.valid) {
     return {
@@ -2417,6 +2428,57 @@ async function run() {
     marginMode: "manual (extra_margin=false)",
     rangeProbes: [],
     steps: [],
+    investmentCap: {
+      applied: false,
+      bufferBps: INVESTMENT_SAFETY_BUFFER_BPS,
+      adjustmentCount: 0,
+      events: [],
+      finalInvestment: investment,
+    },
+  };
+
+  const applyOneXInvestmentCap = (decision, source) => {
+    const capState = leverageFallback.investmentCap;
+    if (capState.adjustmentCount >= MAX_ONE_X_CAP_ADJUSTMENTS) {
+      return { applied: false, reason: "one-times cap did not converge within the adjustment limit" };
+    }
+    const cappedInvestment = roundInvestment(
+      decision.investment,
+      quote,
+      investmentPrecision,
+    );
+    const cappedNumber = toNum(cappedInvestment);
+    const previousNumber = toNum(investment);
+    if (
+      cappedNumber == null || previousNumber == null ||
+      cappedNumber <= 0 || cappedNumber >= previousNumber
+    ) {
+      return { applied: false, reason: "buffered cap did not produce a lower positive investment" };
+    }
+
+    const event = {
+      source,
+      leverage,
+      previousInvestment: investment,
+      finalInvestment: cappedInvestment,
+      exchangeMaxInvestment: decision.maximumInvestment,
+      bufferedMaximumInvestment: decision.bufferedMaximumInvestment,
+      minimumInvestment: decision.minimumInvestment,
+      bufferBps: INVESTMENT_SAFETY_BUFFER_BPS,
+      availableCapital: freeNum,
+      idleCapitalEstimate: Math.max(0, freeNum - cappedNumber),
+    };
+    investment = cappedInvestment;
+    investmentBudget = cappedInvestment;
+    requestedInvestment = cappedNumber;
+    leverageFallback.requestedInvestment = cappedInvestment;
+    leverageFallback.selectedLeverage = leverage;
+    capState.applied = true;
+    capState.adjustmentCount += 1;
+    capState.finalInvestment = cappedInvestment;
+    capState.events.push(event);
+    console.log(JSON.stringify({ oneXInvestmentSafetyCap: event }));
+    return { applied: true, event };
   };
 
   if (requestedInvestment == null || requestedInvestment <= 0) {
@@ -2482,30 +2544,53 @@ async function run() {
     leverageFallback.uiDisplayedMaxInvestment = uiBounds.maxInvestment;
     leverageFallback.maxInvestment = uiBounds.maxInvestment;
 
-    // Use the entire balance-floored amount. If it exceeds the UI's displayed
-    // maximum, reduce leverage one integer level and re-query the UI range with
-    // the same exact configuration. Never trim investment or change the grid.
-    if (shouldAttemptLeverageFallback(uiRangeRaw, requestedInvestment)) {
-      if (leverage <= MIN_FUTURES_GRID_LEVERAGE) {
-        leverageFallback.selectedLeverage = leverage;
+    const uiLimit = resolveInvestmentLimit({
+      requestedInvestment: investment,
+      maximumInvestment: uiBounds.maxInvestmentExact ?? uiBounds.maxInvestment,
+      minimumInvestment: uiBounds.minInvestmentExact ?? uiBounds.minInvestment,
+      leverage,
+      minimumLeverage: MIN_FUTURES_GRID_LEVERAGE,
+      bufferBps: INVESTMENT_SAFETY_BUFFER_BPS,
+      decimals: investmentPrecision,
+    });
+    if (uiLimit.action === "skip") {
+      return {
+        message: "Pionex 1x buffered investment cap cannot satisfy exchange minimum — skip create",
+        pair: `${base}_${quote}`,
+        availableCapital: freeNum,
+        investment,
+        maxInvestment: uiBounds.maxInvestment,
+        uiDisplayedMinInvestment: uiBounds.minInvestment,
+        uiDisplayedMaxInvestment: uiBounds.maxInvestment,
+        leverage,
+        investmentLimitDecision: uiLimit,
+        leverageFallback,
+        lastProfit: profit,
+        uiRangeBody: lastUiRangeBody,
+        uiRangeResult: uiRangeRaw,
+      };
+    }
+    if (uiLimit.action === "cap") {
+      const capResult = applyOneXInvestmentCap(uiLimit, "ui_displayed_max_investment_at_1x");
+      if (!capResult.applied) {
         return {
-          message: "Available capital exceeds Pionex UI maximum investment at 1x leverage — skip create",
+          message: "Pionex 1x buffered investment cap could not be applied safely — skip create",
           pair: `${base}_${quote}`,
           availableCapital: freeNum,
           investment,
           maxInvestment: uiBounds.maxInvestment,
-          uiDisplayedMinInvestment: uiBounds.minInvestment,
-          uiDisplayedMaxInvestment: uiBounds.maxInvestment,
           leverage,
+          investmentLimitDecision: uiLimit,
+          capFailureReason: capResult.reason,
           leverageFallback,
           lastProfit: profit,
-          newRange: { top, bottom, mid: newMid, gridType, row: rowCount },
-          templateRow,
-          uiRangeBody: lastUiRangeBody,
-          uiRangeResult: uiRangeRaw,
         };
       }
-
+      // Re-query both the UI range and full amount at the reduced investment.
+      // This remains one bot only; the excluded remainder is idle capital.
+      continue;
+    }
+    if (uiLimit.action === "reduce_leverage") {
       const previousLeverage = leverage;
       leverage = stepDownLeverage(leverage);
       const step = {
@@ -2555,43 +2640,73 @@ async function run() {
     leverageFallback.fullAmountCheckMaxInvestment = fullCheckBounds.maxInvestment;
     leverageFallback.selectedLeverage = leverage;
 
-    if (
-      fullCheckBounds.maxInvestment != null &&
-      exceedsExchangeMaxInvestment(requestedInvestment, fullCheckBounds.maxInvestment)
-    ) {
-      if (leverage <= MIN_FUTURES_GRID_LEVERAGE) {
+    if (fullCheckBounds.maxInvestment != null) {
+      const fullCheckLimit = resolveInvestmentLimit({
+        requestedInvestment: investment,
+        maximumInvestment: fullCheckBounds.maxInvestmentExact ?? fullCheckBounds.maxInvestment,
+        minimumInvestment: fullCheckBounds.minInvestmentExact ??
+          fullCheckBounds.minInvestment ?? uiBounds.minInvestmentExact ?? uiBounds.minInvestment,
+        leverage,
+        minimumLeverage: MIN_FUTURES_GRID_LEVERAGE,
+        bufferBps: INVESTMENT_SAFETY_BUFFER_BPS,
+        decimals: investmentPrecision,
+      });
+      if (fullCheckLimit.action === "skip") {
         return {
-          message: "Full-investment check remains above Pionex max_investment at 1x leverage — skip create",
+          message: "Full-amount check produced an unsafe 1x investment cap — skip create",
           pair: `${base}_${quote}`,
           availableCapital: freeNum,
           investment,
           uiDisplayedMaxInvestment: uiBounds.maxInvestment,
           fullAmountCheckMaxInvestment: fullCheckBounds.maxInvestment,
           leverage,
+          investmentLimitDecision: fullCheckLimit,
           leverageFallback,
           lastProfit: profit,
           checkBody: lastCheckBody,
           checkResult: checkRaw,
         };
       }
-
-      const previousLeverage = leverage;
-      leverage = stepDownLeverage(leverage);
-      const step = {
-        source: "stricter_full_amount_check_max_investment_then_reprobe_ui",
-        fromLeverage: previousLeverage,
-        toLeverage: leverage,
-        requestedInvestment: investment,
-        uiDisplayedMaxInvestment: uiBounds.maxInvestment,
-        fullAmountCheckMaxInvestment: fullCheckBounds.maxInvestment,
-        validationResult: checkRaw.result,
-        validationMessage: checkRaw.message || null,
-      };
-      leverageFallback.applied = true;
-      leverageFallback.selectedLeverage = leverage;
-      leverageFallback.steps.push(step);
-      console.log(JSON.stringify({ leverageFallbackStep: step }));
-      continue;
+      if (fullCheckLimit.action === "cap") {
+        const capResult = applyOneXInvestmentCap(
+          fullCheckLimit,
+          "stricter_full_amount_check_max_investment_at_1x",
+        );
+        if (!capResult.applied) {
+          return {
+            message: "Full-amount 1x investment cap could not be applied safely — skip create",
+            pair: `${base}_${quote}`,
+            availableCapital: freeNum,
+            investment,
+            fullAmountCheckMaxInvestment: fullCheckBounds.maxInvestment,
+            leverage,
+            investmentLimitDecision: fullCheckLimit,
+            capFailureReason: capResult.reason,
+            leverageFallback,
+            lastProfit: profit,
+          };
+        }
+        continue;
+      }
+      if (fullCheckLimit.action === "reduce_leverage") {
+        const previousLeverage = leverage;
+        leverage = stepDownLeverage(leverage);
+        const step = {
+          source: "stricter_full_amount_check_max_investment_then_reprobe_ui",
+          fromLeverage: previousLeverage,
+          toLeverage: leverage,
+          requestedInvestment: investment,
+          uiDisplayedMaxInvestment: uiBounds.maxInvestment,
+          fullAmountCheckMaxInvestment: fullCheckBounds.maxInvestment,
+          validationResult: checkRaw.result,
+          validationMessage: checkRaw.message || null,
+        };
+        leverageFallback.applied = true;
+        leverageFallback.selectedLeverage = leverage;
+        leverageFallback.steps.push(step);
+        console.log(JSON.stringify({ leverageFallbackStep: step }));
+        continue;
+      }
     }
 
     // The UI range query is the source of the allowed ceiling. The full check
@@ -2638,7 +2753,7 @@ async function run() {
       }));
 
       investmentPrecision = Math.min(investmentPrecision, spendDp);
-      investment = roundInvestment(freeNum, quote, investmentPrecision);
+      investment = roundInvestment(investmentBudget, quote, investmentPrecision);
       requestedInvestment = toNum(investment);
       leverageFallback.requestedInvestment = investment;
       leverageFallback.investmentPrecision = investmentPrecision;
