@@ -8,19 +8,28 @@ export function hasCompleteApiCredentialPair(environment = process.env) {
     environment.PIONEX_API_SECRET.trim().length > 0;
 }
 
-export function hasDistinctApiKeyFromPrimary(environment = process.env) {
+/**
+ * Prevent two simultaneously enabled jobs from using the same Pionex API key.
+ * Peer enable values must be exactly "1"; disabled or partially configured
+ * accounts do not block an otherwise valid account.
+ */
+export function hasDistinctApiKeyFromEnabledPeers(environment = process.env) {
   const apiKey = environment.PIONEX_API_KEY;
-  const primaryApiKey = environment.PIONEX_PRIMARY_API_KEY;
-  if (typeof apiKey !== "string" || typeof primaryApiKey !== "string") return true;
-  if (!apiKey.trim() || !primaryApiKey.trim()) return true;
-  return apiKey.trim() !== primaryApiKey.trim();
+  if (typeof apiKey !== "string" || !apiKey.trim()) return true;
+
+  for (const peerIndex of [1, 2]) {
+    if (environment[`PIONEX_PEER_${peerIndex}_ENABLED`] !== "1") continue;
+    const peerApiKey = environment[`PIONEX_PEER_${peerIndex}_API_KEY`];
+    if (typeof peerApiKey !== "string" || !peerApiKey.trim()) continue;
+    if (apiKey.trim() === peerApiKey.trim()) return false;
+  }
+  return true;
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
   if (!hasCompleteApiCredentialPair()) {
     process.exitCode = 1;
-  } else if (!hasDistinctApiKeyFromPrimary()) {
+  } else if (!hasDistinctApiKeyFromEnabledPeers()) {
     process.exitCode = 2;
   }
 }
-
