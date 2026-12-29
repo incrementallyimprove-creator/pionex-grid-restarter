@@ -37,7 +37,8 @@ assert.match(live, /PIONEX_API_KEY: \$\{\{ secrets\.PIONEX_API_KEY_0 \}\}/,
   "account 2 must use a separate optional API key secret");
 assert.match(live, /PIONEX_API_SECRET: \$\{\{ secrets\.PIONEX_API_SECRET_0 \}\}/,
   "account 2 must use a separate optional API secret");
-assert.match(live, /PIONEX_ACCOUNT_ENABLED: \\$\\{\\{ secrets\\.PIONEX_ACCOUNT_3_ENABLED \\}\\}/,
+const account3WorkflowBlock = live.slice(live.indexOf("  account_3:"));
+assert.match(account3WorkflowBlock, /PIONEX_ACCOUNT_ENABLED: \\$\\{\\{ secrets\\.PIONEX_ACCOUNT_3_ENABLED \\}\\}/,
   "account 3 must have its own exact enable secret");
 assert.match(live, /PIONEX_PEER_1_API_KEY: \$\{\{ secrets\.PIONEX_API_KEY \}\}/,
   "peer API keys must be passed only to the non-logging duplicate-key guard");
