@@ -65,7 +65,7 @@ assert.equal(
 );
 const belowMinimum = resolveInvestmentLimit({
   ...base,
-  requestedInvestment: "100",
+  requestedInvestment: "100.00000001",
   minimumInvestment: "90.00000001",
 });
 assert.equal(belowMinimum.action, "skip");
