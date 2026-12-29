@@ -210,8 +210,8 @@ assert.match(live, /PIONEX_ACCOUNT_ENABLED:\s*\$\{\{\s*secrets\.PIONEX_ACCOUNT_2
   "account 2 must be controlled by its own GitHub Actions repository secret");
 assert.match(accountWorkflow, /PIONEX_ACCOUNT_ENABLED:\s*\n\s+required:\s+false/,
   "the reusable workflow must accept the account enable secret as optional and fail closed when absent");
-assert.match(accountWorkflow, /PIONEX_PEER_1_ENABLED:\\s*\\n\\s+required:\\s+false/);
-assert.match(accountWorkflow, /PIONEX_PEER_2_ENABLED:\\s*\\n\\s+required:\\s+false/);
+assert.match(accountWorkflow, /PIONEX_PEER_1_ENABLED:\s*\n\s+required:\s+false/);
+assert.match(accountWorkflow, /PIONEX_PEER_2_ENABLED:\s*\n\s+required:\s+false/);
 assert.match(accountWorkflow, /ACCOUNT_ENABLED:\s*\$\{\{\s*secrets\.PIONEX_ACCOUNT_ENABLED\s*\}\}/,
   "the reusable workflow must compare its received account enable secret");
 assert.doesNotMatch(accountWorkflow, /inputs\.account_enabled|repository variable/,
