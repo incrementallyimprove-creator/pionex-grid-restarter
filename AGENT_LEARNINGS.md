@@ -10,10 +10,11 @@ This is the repository's durable engineering memory for future agents. It record
 | pionex-bot-orders.mjs | Finished/running order retrieval and order-detail / profit extraction helpers. |
 | settlement-accounting.mjs | Pure settlement-return comparison and the profitability decision hierarchy. |
 | hv-gate.mjs | High-volatility safety gate used before the live restarter. |
-| pionex-account-config.mjs | Credential-pair presence check used to skip accounts with missing or partial API secrets before any Pionex request. |
+| pionex-account-config.mjs | Credential-pair presence and enabled-peer duplicate-key checks before any Pionex request. |
+| investment-cap.mjs | Exact-decimal decision helper for leverage reduction and the buffered 1x exchange maximum. |
 | *.test.mjs | Standalone regression tests for helper modules. The main restarter also has a --self-test mode. |
 | .github/workflows/tests.yml | Tests-only CI workflow. |
-| .github/workflows/main.yml | LIVE workflow, invoked by the external dispatcher; runs offline checks, then calls the account runner sequentially for each configured Pionex account. |
+| .github/workflows/main.yml | LIVE workflow, invoked by the external dispatcher; runs offline checks, then starts up to three independent account runners in parallel. |
 | .github/workflows/_pionex-account.yml | Reusable live workflow for one account's credential check, HV gate, restarter, and redacted summary. |
 | .github/workflows/zizmor.yml | Offline workflow security analysis. |
 
@@ -188,19 +189,79 @@ Source: [Pionex Futures Grid API documentation](https://www.pionex.com/docs/api-
 
 **Verification status:** regression fixtures cover differing denominated amounts, direct same-currency comparisons in both close modes, USDT-only / quote-only fallback conversion, required positive conversion price, same-currency USDT quote equality, and missing quote currency. Historical production settlement amounts remain private and are not written to public logs. Do not mark the incident fully resolved until a naturally dispatched LIVE run on the merged commit proceeds through profitability and the restarter's normal creation-verification flow.
 
-## 11. Two-account API workflow configuration (2026-12-23)
+## 11. Three-account parallel API workflow configuration (2026-12-29)
 
-The live `main.yml` workflow now calls `_pionex-account.yml` once for each Pionex account. Account 1 keeps the existing `PIONEX_API_KEY` and `PIONEX_API_SECRET` repository secrets. Account 2 is optional and uses `PIONEX_API_KEY_0` and `PIONEX_API_SECRET_0`.
+The live `main.yml` workflow calls `_pionex-account.yml` once for each of
+three independent Pionex accounts. Account 1 preserves the existing
+`PIONEX_API_KEY` / `PIONEX_API_SECRET` pair; account 2 preserves
+`PIONEX_API_KEY_0` / `PIONEX_API_SECRET_0`; account 3 uses
+`PIONEX_API_KEY_1` / `PIONEX_API_SECRET_1`. Enable flags are
+`PIONEX_ACCOUNT_1_ENABLED`, `PIONEX_ACCOUNT_2_ENABLED`, and
+`PIONEX_ACCOUNT_3_ENABLED`, with exact string `1` required.
 
-The reusable account job checks that both values are present before running `hv-gate.mjs`. An absent or partial pair is skipped without making an API request. Account 2 also skips without an API request if its API key exactly matches account 1's key. A present but invalid pair is handled by that account's fail-closed HV gate, the account job reports the API error, and its restarter is skipped. Account 2 runs after account 1 even when account 1's job fails, while offline tests remain a prerequisite for both. Serial execution avoids overlapping runs if credentials are duplicated.
+All account jobs depend only on the shared offline tests job; there are no
+account-to-account dependency edges. Account jobs can therefore run in
+parallel, and one account's invalid credentials, API error, HV block, or
+intentional skip does not block the other account jobs. Workflow-level
+concurrency remains serialized across distinct live dispatches to protect
+create/verification sequences.
 
-The credential helper only checks pair presence; it does not claim that credentials authenticate. The duplicate-key guard compares key strings only and cannot establish that two different keys belong to different Pionex accounts. Public Actions output must not include API values or full HV gate diagnostics. Detailed account-specific live output is not uploaded. The tests-only workflow covers credential-pair edge cases and the workflow isolation policy. The live workflow remains `workflow_dispatch`-only for the existing external dispatcher; never manually dispatch it for verification.
+Each account receives only peer enable flags and peer API keys for a
+non-logging duplicate-key check. It compares its own key with another peer
+only when that peer's enable secret is exactly `1`. Identical key strings
+(with surrounding whitespace ignored) cause the current job to skip before
+API access. Missing or partial own credential pairs also skip before API
+access. This is a key-string duplicate guard, not proof that different keys
+belong to different Pionex accounts; operators must supply credential pairs
+from genuinely separate accounts.
 
-See [WORKFLOW_ACCOUNTS.md](./WORKFLOW_ACCOUNTS.md) for owner setup steps and the exact secret names.
+The credential helper only checks pair presence and duplicate-key strings; it
+does not authenticate. Each complete pair is handled by that account's own
+fail-closed HV gate before its restarter runs. Public Actions output must not
+include API values or full HV gate diagnostics. Detailed account-specific live
+output is not uploaded. The tests-only workflow covers account peer logic and
+the workflow isolation policy. The live workflow remains
+`workflow_dispatch`-only for the existing external dispatcher; never
+manually dispatch it for verification.
 
-## 12. Updating this document
+See [WORKFLOW_ACCOUNTS.md](./WORKFLOW_ACCOUNTS.md) for all three exact secret
+names and owner setup steps.
 
-Add a learning only when supported by current code, a reproducible test, a workflow run, or a clearly identified user-provided incident record. Include:
+## 12. One-times leverage investment safety cap (2026-12-29)
+
+The restarter still uses the zero-investment
+`futuresGrid/checkParams` response with `extra_margin=false` to obtain the
+Pionex UI's exact `max_investment`. Above 1x, an over-limit investment causes
+one integer leverage reduction followed by a fresh UI range probe. Leverage
+never falls below 1x.
+
+At 1x, if the full requested amount still exceeds the exchange's exact
+maximum, `investment-cap.mjs` computes a 10% buffered cap using exact decimal
+arithmetic and floors it to the currently accepted quote-investment spending
+precision. The result is checked against the exchange minimum and cannot
+exceed the exchange maximum. The same rule applies if the subsequent
+full-amount validation provides a stricter maximum. A cap adjustment triggers
+a fresh UI probe and mandatory full-amount validation before create.
+
+Only the capped amount is submitted for the one intended bot. The excluded
+remainder remains idle; there is no split, second bot, or remainder
+reinvestment. Precision retries use the current capped investment budget and
+must not restore the full free balance. A cap below the minimum, invalid
+exchange bounds, malformed values, or a non-converging repeated full-check
+maximum remains fail-closed.
+
+Regression coverage lives in `investment-cap.test.mjs` and the main
+restarter's production-path integration. It covers equality/below/above-max
+boundaries, integer leverage stepping, scientific notation, tiny coin-quoted
+amounts, floor-only rounding, minimum-investment rejection, malformed inputs,
+and large amounts. CI verification is the tests-only workflow; do not dispatch
+the live workflow to test this behavior. No live Pionex behavior is inferred
+from offline tests.
+
+## 13. Updating this document
+
+Add a learning only when supported by current code, a reproducible test, a
+workflow run, or a clearly identified user-provided incident record. Include:
 
 - date and affected component;
 - observed symptom and evidence;
@@ -209,5 +270,6 @@ Add a learning only when supported by current code, a reproducible test, a workf
 - regression coverage added or still missing;
 - verification actually performed and what remains unverified.
 
-When a previously open issue is fixed, update its status with the commit or PR and the tests that prove it. Do not silently rewrite an unresolved incident as solved.
-
+When a previously open issue is fixed, update its status with the commit or PR
+and the tests that prove it. Do not silently rewrite an unresolved incident as
+solved.
