@@ -37,7 +37,9 @@ This repository automates a real Pionex futures-grid restarter. Treat every chan
    node --check hv-gate.mjs
    node --check inspect-running-stops.mjs
    node --check pionex-account-enabled.mjs
+   node --check pionex-account-config.mjs
    node --check pionex-account-enabled.test.mjs
+   node --check pionex-account-config.test.mjs
    node --check investment-cap.mjs
    node --check investment-cap.test.mjs
    node --check workflow-safety.test.mjs
