@@ -14,7 +14,13 @@ on:
         required: false
       PIONEX_API_SECRET:
         required: false
-      PIONEX_PRIMARY_API_KEY:
+      PIONEX_PEER_1_ENABLED:
+        required: false
+      PIONEX_PEER_1_API_KEY:
+        required: false
+      PIONEX_PEER_2_ENABLED:
+        required: false
+      PIONEX_PEER_2_API_KEY:
         required: false
 
 permissions:
@@ -59,7 +65,10 @@ jobs:
           ACCOUNT_LABEL: ${{ inputs.account_label }}
           PIONEX_API_KEY: ${{ secrets.PIONEX_API_KEY }}
           PIONEX_API_SECRET: ${{ secrets.PIONEX_API_SECRET }}
-          PIONEX_PRIMARY_API_KEY: ${{ secrets.PIONEX_PRIMARY_API_KEY }}
+          PIONEX_PEER_1_ENABLED: ${{ secrets.PIONEX_PEER_1_ENABLED }}
+          PIONEX_PEER_1_API_KEY: ${{ secrets.PIONEX_PEER_1_API_KEY }}
+          PIONEX_PEER_2_ENABLED: ${{ secrets.PIONEX_PEER_2_ENABLED }}
+          PIONEX_PEER_2_API_KEY: ${{ secrets.PIONEX_PEER_2_API_KEY }}
         shell: bash
         run: |
           if node pionex-account-config.mjs; then
@@ -71,7 +80,7 @@ jobs:
             echo "configured=false" >> "$GITHUB_OUTPUT"
             if [ "$CHECK_EXIT" -eq 2 ]; then
               echo "reason=duplicate_key" >> "$GITHUB_OUTPUT"
-              echo "$ACCOUNT_LABEL: skipped because its API key matches account 1."
+              echo "$ACCOUNT_LABEL: skipped because its API key matches another enabled account."
             else
               echo "reason=incomplete" >> "$GITHUB_OUTPUT"
               echo "$ACCOUNT_LABEL: skipped because both API secrets are required."
@@ -157,7 +166,7 @@ jobs:
               echo "**Result:** Skipped — this account is disabled. Its corresponding GitHub Actions secret must be exactly `1` to permit Pionex requests."
             elif [ "$ACCOUNT_CONFIGURED" != "true" ]; then
               if [ "$CREDENTIAL_REASON" = "duplicate_key" ]; then
-                echo "**Result:** Skipped — account 2 uses the same API key as account 1. Configure a distinct account 2 key."
+                echo "**Result:** Skipped — this account uses the same API key as another enabled account. Configure distinct API keys."
               else
                 echo "**Result:** Skipped — configure both API secrets for this account to activate it."
               fi
