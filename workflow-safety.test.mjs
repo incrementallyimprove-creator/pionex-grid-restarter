@@ -26,8 +26,8 @@ assert.match(accountWorkflow, /CREATE OUTCOME UNKNOWN/,
   "ambiguous create outcomes must be explicitly classified for operators");
 assert.equal(
   [...live.matchAll(/uses: \$\/\.github\/workflows\/_pionex-account\.yml/g)].length,
-  2,
-  "the live workflow must define separate calls for both Pionex accounts",
+  3,
+  "the live workflow must define separate calls for all three Pionex accounts",
 );
 assert.match(live, /PIONEX_API_KEY: \$\{\{ secrets\.PIONEX_API_KEY \}\}/,
   "account 1 must preserve its existing API key secret");
@@ -37,11 +37,27 @@ assert.match(live, /PIONEX_API_KEY: \$\{\{ secrets\.PIONEX_API_KEY_0 \}\}/,
   "account 2 must use a separate optional API key secret");
 assert.match(live, /PIONEX_API_SECRET: \$\{\{ secrets\.PIONEX_API_SECRET_0 \}\}/,
   "account 2 must use a separate optional API secret");
-assert.match(live, /PIONEX_PRIMARY_API_KEY: \$\{\{ secrets\.PIONEX_API_KEY \}\}/,
-  "account 2 must compare its key with account 1 without exposing either value");
+assert.match(live, /PIONEX_PEER_1_API_KEY: \$\{\{ secrets\.PIONEX_API_KEY \}\}/,
+  "peer API keys must be passed only to the non-logging duplicate-key guard");
+assert.match(live, /PIONEX_PEER_2_API_KEY: \$\{\{ secrets\.PIONEX_API_KEY_1 \}\}/,
+  "the third account's key must be included in peer duplicate checks");
+for (const account of ["account_1", "account_2", "account_3"]) {
+  const block = live.slice(live.indexOf(`  ${account}:`));
+  assert.match(block, /needs:\s*tests/,
+    `${account} must depend only on the common offline tests gate`);
+}
 assert.match(live,
-  /account_2:[\s\S]*?needs:\s*\[tests,\s*account_1\][\s\S]*?if:\s*\$\{\{\s*always\(\)\s*&&\s*needs\.tests\.result\s*==\s*'success'\s*\}\}/,
-  "account 2 must run after account 1 even when account 1 fails, while still requiring offline tests to pass");
+  /account_2:[\s\S]*?needs:\s*tests[\s\S]*?if:\s*\$\{\{\s*always\(\)\s*&&\s*needs\.tests\.result\s*==\s*'success'\s*\}\}/,
+  "account 2 must run independently after offline tests pass");
+assert.match(live,
+  /account_3:[\s\S]*?needs:\s*tests[\s\S]*?if:\s*\$\{\{\s*always\(\)\s*&&\s*needs\.tests\.result\s*==\s*'success'\s*\}\}/,
+  "account 3 must run independently after offline tests pass");
+assert.doesNotMatch(live, /needs:\s*\[tests,\s*account_[12]\]/,
+  "no account job may wait for another account job");
+assert.match(live, /PIONEX_API_KEY: \$\{\{ secrets\.PIONEX_API_KEY_1 \}\}/,
+  "account 3 must use its own optional API key secret");
+assert.match(live, /PIONEX_API_SECRET: \$\{\{ secrets\.PIONEX_API_SECRET_1 \}\}/,
+  "account 3 must use its own optional API secret");
 assert.match(accountWorkflow, /workflow_call:/,
   "the account runner must be reusable and must not add another live dispatch entry point");
 assert.doesNotMatch(accountWorkflow, /^\s+workflow_dispatch:/m,
@@ -52,8 +68,14 @@ assert.match(accountWorkflow, /PIONEX_API_SECRET:\s*\n\s+required:\s+false/,
   "the account runner must permit an account without a configured secret");
 assert.match(accountWorkflow, /node pionex-account-config\.mjs/,
   "the live account runner must validate credential-pair presence before API access");
-assert.match(accountWorkflow, /PIONEX_PRIMARY_API_KEY: \$\{\{ secrets\.PIONEX_PRIMARY_API_KEY \}\}/,
-  "the account runner must pass the primary key only to the non-logging duplicate-key guard");
+for (const peer of [1, 2]) {
+  assert.match(accountWorkflow, new RegExp(`PIONEX_PEER_${peer}_API_KEY: \\$\\{\\{ secrets\\.PIONEX_PEER_${peer}_API_KEY \\}\\}`),
+    `the account runner must pass peer ${peer} API keys only to the non-logging duplicate-key guard`);
+  assert.match(accountWorkflow, new RegExp(`PIONEX_PEER_${peer}_ENABLED: \\$\\{\\{ secrets\\.PIONEX_PEER_${peer}_ENABLED \\}\\}`),
+    `the account runner must pass peer ${peer} enable flags to the duplicate-key guard`);
+}
+assert.doesNotMatch(accountWorkflow, /PIONEX_PRIMARY_API_KEY/,
+  "the obsolete single-peer duplicate-key input must be removed");
 assert.match(accountWorkflow, /steps\.credentials\.outputs\.configured == 'true'/,
   "an incomplete account credential pair must not reach the Pionex gate");
 assert.match(accountWorkflow, /steps\.hv_gate\.outputs\.allowed == 'true'/,
@@ -70,18 +92,29 @@ assert.doesNotMatch(accountWorkflow, /actions\/upload-artifact|cat run-result\.t
   "full account-specific live output must not be uploaded or printed in public logs");
 
 const credentialTests = readFileSync("pionex-account-config.test.mjs", "utf8");
-for (const caseName of ["both values missing", "key without its secret", "secret without its key", "whitespace-only values", "exact same API key"]) {
+for (const caseName of ["both values missing", "key without its secret", "secret without its key", "whitespace-only values", "same API key as enabled peer 1", "second peer is checked too", "disabled peer's duplicate key"]) {
   assert.ok(credentialTests.includes(caseName),
     `credential-pair regression coverage must include ${caseName}`);
 }
 const accountDocs = readFileSync("WORKFLOW_ACCOUNTS.md", "utf8");
-for (const secretName of ["PIONEX_API_KEY_0", "PIONEX_API_SECRET_0"]) {
+for (const secretName of ["PIONEX_API_KEY_0", "PIONEX_API_SECRET_0", "PIONEX_ACCOUNT_3_ENABLED", "PIONEX_API_KEY_1", "PIONEX_API_SECRET_1"]) {
   assert.ok(accountDocs.includes(secretName),
     `account setup documentation must list ${secretName}`);
 }
 const testsWorkflow = workflowText.get("tests.yml");
 assert.match(testsWorkflow, /node pionex-account-config\.test\.mjs/,
   "the tests-only workflow must run account credential configuration tests");
+assert.match(testsWorkflow, /node --check investment-cap\.mjs/,
+  "the tests-only workflow must syntax-check the investment cap helper");
+assert.match(testsWorkflow, /node investment-cap\.test\.mjs/,
+  "the tests-only workflow must run investment cap regression tests");
+assert.match(live, /node investment-cap\.test\.mjs/,
+  "the live workflow's offline tests gate must run investment cap regression tests before account jobs");
+const restarterSource = readFileSync("pionex-restarter.mjs", "utf8");
+assert.match(restarterSource, /resolveInvestmentLimit/,
+  "the production restarter must use the tested exchange maximum decision helper");
+assert.match(restarterSource, /investmentBudget/,
+  "precision retries must preserve the capped investment budget instead of restoring all free funds");
 assert.match(testsWorkflow, /node --check pionex-account-config\.mjs/,
   "the tests-only workflow must syntax-check the account credential helper");
 
@@ -196,7 +229,7 @@ for (const value of ["undefined,", '"0"', '"true"', '"yes"', '" 1"', '"1 "']) {
   assert.ok(accountTest.includes(value),
     `account enable tests must include disabled value ${value}`);
 }
-for (const variableName of ["PIONEX_ACCOUNT_1_ENABLED", "PIONEX_ACCOUNT_2_ENABLED"]) {
+for (const variableName of ["PIONEX_ACCOUNT_1_ENABLED", "PIONEX_ACCOUNT_2_ENABLED", "PIONEX_ACCOUNT_3_ENABLED"]) {
   assert.ok(accountDocs.includes(variableName),
     `account setup documentation must list ${variableName}`);
 }
