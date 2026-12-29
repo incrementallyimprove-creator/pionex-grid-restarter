@@ -14,7 +14,8 @@ import { resolveInvestmentLimit } from "./investment-cap.mjs";
 //          with invested capital; reconciled net PnL is fallback evidence only.
 //      Stop-loss / liquidation are hard vetoes. Grid Profit and realized-only
 //      fields alone are insufficient for non-TP closes.
-//   3) full free quote balance
+//   3) full free quote balance subject to the verified exchange maximum
+//      and the buffered 1x cap when that maximum is exceeded.
 //   4) recenter on live price, copying the template's grid type:
 //        geometric → preserve top/bottom ratio (same % per grid)
 //        arithmetic → preserve absolute width, UI-symmetric
@@ -2644,7 +2645,7 @@ async function run() {
         requestedInvestment: investment,
         maximumInvestment: fullCheckBounds.maxInvestmentExact ?? fullCheckBounds.maxInvestment,
         minimumInvestment: fullCheckBounds.minInvestmentExact ??
-          uiBounds.minInvestmentExact ?? fullCheckBounds.minInvestment ?? uiBounds.minInvestment,
+          fullCheckBounds.minInvestment ?? uiBounds.minInvestmentExact ?? uiBounds.minInvestment,
         leverage,
         minimumLeverage: MIN_FUTURES_GRID_LEVERAGE,
         bufferBps: INVESTMENT_SAFETY_BUFFER_BPS,
