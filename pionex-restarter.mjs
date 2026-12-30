@@ -1906,14 +1906,14 @@ function selfTest() {
 
   const balanceWithFree = {
     result: true,
-    data: { botAccount: { detail: { list: [{ coin: "USDT", free: "12.5", balance: "100" }] } } },
+    data: { botAccount: { detail: [{ type: "spot", list: [{ coin: "USDT", free: "12.5", balance: "100" }] }] } },
   };
   if (freeQuoteFromBalances(balanceWithFree, "USDT") !== 12.5) {
     throw new Error("self-test free quote must use the explicit free amount");
   }
   const balanceWithoutFree = {
     result: true,
-    data: { botAccount: { detail: { list: [{ coin: "USDT", balance: "100" }] } } },
+    data: { botAccount: { detail: [{ type: "spot", list: [{ coin: "USDT", balance: "100" }] }] } },
   };
   if (freeQuoteFromBalances(balanceWithoutFree, "USDT") !== 0) {
     throw new Error("self-test total balance must never be treated as free capital");
@@ -1948,12 +1948,22 @@ function selfTest() {
   const conflictingAccountAliases = {
     result: true,
     data: {
-      botAccount: { detail: [{ type: "spot", list: [{ coin: "USDT", free: "12.5" }] }] },
+      botAccount: { detail: [
+        { type: "spot", list: [{ coin: "USDT", free: "12.5" }] },
+        { type: "trader", list: [{ coin: "USDT", free: "999" }] },
+      ] },
       mainAccount: { detail: { list: [{ coin: "USDT", free: "999" }] } },
     },
   };
   if (freeQuoteFromBalances(conflictingAccountAliases, "USDT") !== 12.5) {
     throw new Error("self-test must use only the documented Bot/Spot account balance");
+  }
+  const nonSpotCategoryOnly = {
+    result: true,
+    data: { botAccount: { detail: [{ type: "trader", list: [{ coin: "USDT", free: "999" }] }] } },
+  };
+  if (freeQuoteFromBalances(nonSpotCategoryOnly, "USDT") !== 0) {
+    throw new Error("self-test must ignore non-spot categories inside balancesFull");
   }
 
   console.log("self-test ok");
@@ -2012,26 +2022,23 @@ const signedPost = (path, bodyObj) => pionex("POST", path, "", JSON.stringify(bo
 function freeQuoteFromBalances(bal, quote) {
   if (bal?.result !== true) return 0;
   let free = 0;
-  // Futures Grid robots draw from Pionex's Bot/Spot (Primary) account.
-  // Do not substitute mainAccount aliases or traderAccount (manual Futures):
-  // those are not the documented spendable source for bot creation.
-  const roots = [
-    bal?.data?.botAccount?.detail,
-    bal?.botAccount?.detail,
-  ];
-  for (const root of roots) {
-    if (!root) continue;
-    const blocks = Array.isArray(root) ? root : [root];
-    for (const block of blocks) {
-      const list = block?.list || block?.balances || (Array.isArray(block) ? block : null);
-      if (!list) continue;
-      for (const item of list) {
-        if (item?.coin === quote || item?.currency === quote) {
-          // Total balance can include locked funds. Only an explicit free /
-          // available field is spendable capital; never substitute balance.
-          const f = toNum(item.free ?? item.available);
-          if (f != null && f > free) free = f;
-        }
+  // Futures Grid robots draw from Pionex's documented Bot (Spot) account.
+  // balancesFull distinguishes that account from the manual Futures
+  // traderAccount. Require the documented detail[] -> type:"spot" -> list
+  // shape; do not infer spendable capital from undocumented aliases/categories.
+  const spotDetails = bal?.data?.botAccount?.detail;
+  if (!Array.isArray(spotDetails)) return 0;
+  for (const block of spotDetails) {
+    if (String(block?.type || "").trim().toLowerCase() !== "spot") continue;
+    const list = block?.list;
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      const itemCoin = String(item?.coin ?? item?.currency ?? "").trim().toUpperCase();
+      if (itemCoin === String(quote).trim().toUpperCase()) {
+        // Total balance can include locked funds. Only an explicit free /
+        // available field is spendable capital; never substitute balance.
+        const f = toNum(item.free ?? item.available);
+        if (f != null && f > free) free = f;
       }
     }
   }
