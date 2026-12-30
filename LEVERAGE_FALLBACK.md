@@ -71,6 +71,12 @@ investment thresholds still apply.
   count, grid type, trend, leverage, quote investment, margin provenance when
   applicable, and both TP/SL values and types. A verification failure stops
   the remaining batch.
+- Before success, the restarter paginates the running-order list (up to the
+  bot-order reader's 100-page safety ceiling). Every created ID must either be
+  in that running list or have a verified `finished` status from its
+  per-order detail response. If the list is incomplete or an ID is missing,
+  the run fails closed. This avoids scanning unbounded historical finished
+  orders while still reconciling clones that close during the batch.
 - A create POST is non-idempotent. A transient, timeout, malformed, or
   otherwise ambiguous acknowledgement stops the batch immediately. No create
   retry is attempted.
