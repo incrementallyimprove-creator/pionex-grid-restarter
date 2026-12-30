@@ -2943,7 +2943,7 @@ async function run() {
           minimumAtSpendingPrecisionNum > toNum(investment)
         ) {
           return {
-            message: "No valid quote investment fits the available balance at Pionex spending precision — skip create",
+            message: "No valid per-clone investment fits the planned batch allocation at Pionex spending precision — skip create",
             pair: `${base}_${quote}`,
             lastProfit: profit,
             currentPrice,
@@ -2954,7 +2954,7 @@ async function run() {
             investmentPrecision,
             minInvestment,
             minimumAtSpendingPrecision,
-            additionalCapitalRequired: minimumAtSpendingPrecisionNum - freeNum,
+            additionalCapitalRequired: minimumAtSpendingPrecisionNum - toNum(investment),
             newRange: { top, bottom, mid: newMid, gridType, row: rowCount },
             templateRow,
             isCoinMargined,
