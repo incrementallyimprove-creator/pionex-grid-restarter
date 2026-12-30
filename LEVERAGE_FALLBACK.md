@@ -15,10 +15,17 @@ running bots per pair.
 
 The planner uses those five named USDT pair limits as 20, uses five for other
 pairs, and applies a conservative maximum of **20 simultaneous clones** to
-BTC/ETH markets whose exact published ceiling is unspecified. Unknown
-markets also default to 20; absence of a published limit is never interpreted
-as unlimited capacity. The 20-clone fallback is a planning ceiling, not a
-claim that Pionex's actual account-wide maximum is 20.
+BTC/USDT, ETH/USDT and ETH/BTC whose exact published ceiling is unspecified.
+Unknown markets also default to 20; absence of a published limit is never
+interpreted as unlimited capacity. The 20-clone fallback is a planning
+ceiling, not a claim that Pionex's actual account-wide maximum is 20.
+
+Available capital is read only from the documented balancesFull response
+data.botAccount.detail[] category with type=spot and an explicit free or
+available amount. The manual Futures traderAccount, undocumented account
+aliases, total balances, and non-spot categories are not spendable inputs.
+Every balance, ticker, symbol, order-detail and create response must have an
+explicit result:true; create additionally requires a bot order ID.
 
 Pionex also documents actual-investment tiers: when the account runs more than
 20 bots, each bot's actual investment must be more than 50 USDT; when it runs
