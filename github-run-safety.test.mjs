@@ -35,7 +35,7 @@ const noFailures = await inspectRecentLiveRunFailures({
 assert.equal(noFailures.blocked, false);
 assert.match(seenRequest.url, /actions\/workflows\/main\.yml\/runs/);
 assert.match(seenRequest.url, /status=completed/);
-assert.match(seenRequest.url, /per_page=20/);
+assert.match(seenRequest.url, /per_page=100/);
 assert.equal(seenRequest.init.method, "GET");
 assert.equal(seenRequest.init.headers.Authorization, "Bearer test-token");
 
