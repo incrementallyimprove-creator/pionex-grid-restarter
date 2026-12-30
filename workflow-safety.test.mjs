@@ -378,6 +378,12 @@ assert.ok(accountWorkflow.includes('elif [ "$RESTARTER_OUTCOME" != "success" ]')
   "a failed restarter must be reported as potentially partial or ambiguous");
 assert.ok(accountWorkflow.includes("batch state may be partial or ambiguous"),
   "non-zero restarter exits must never be reported as a successful complete batch");
+assert.ok(accountWorkflow.includes('BOT CREATED BUT.*NOT VERIFIED'),
+  "unverified accepted creates must retain their urgent failure classification");
+assert.ok(accountWorkflow.includes('PARTIAL BOT BATCH CREATED'),
+  "partial batches must retain their distinct failure classification");
+assert.ok(accountWorkflow.includes('CREATE OUTCOME UNKNOWN'),
+  "ambiguous create acknowledgements must retain their distinct failure classification");
 assert.ok(!accountWorkflow.includes("created.*bot") && !accountWorkflow.includes("createResult.*true"),
   "createdBotCount and nested create acknowledgements must not be used as proof of full-batch success");
 assert.ok(!accountWorkflow.includes("grep -E '\"message\":' run-result.txt"),
