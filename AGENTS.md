@@ -7,7 +7,7 @@ This repository automates a real Pionex futures-grid restarter. Treat every chan
 1. Read this file, then [AGENT_LEARNINGS.md](./AGENT_LEARNINGS.md).
 2. Read the focused document for the area being changed:
    - [RESTART_DEFAULTS.md](./RESTART_DEFAULTS.md) — take-profit / stop-loss value-and-type rules.
-   - [LEVERAGE_FALLBACK.md](./LEVERAGE_FALLBACK.md) — investment maximum, leverage fallback, and spending precision.
+   - [LEVERAGE_FALLBACK.md](./LEVERAGE_FALLBACK.md) — Futures Grid clone batching, pair limits, leverage fallback, and spending precision.
    - [SCHEDULE_RELIABILITY.md](./SCHEDULE_RELIABILITY.md) — historical scheduling observations and constraints.
    - [WORKFLOW_ACCOUNTS.md](./WORKFLOW_ACCOUNTS.md) — API secret names and per-account workflow behavior.
 3. Read [SECURITY_REVIEW.md](./SECURITY_REVIEW.md) before changing any workflow, exchange request, or create/retry behavior.
@@ -20,6 +20,10 @@ This repository automates a real Pionex futures-grid restarter. Treat every chan
 - The external cron-job.org dispatcher owns live-run timing. Do not add, remove, or change schedules, dispatch frequency, concurrency, or external-dispatch assumptions unless the user explicitly authorizes that scope.
 - Do not use Pionex credentials, call trading endpoints, create/adjust/cancel bots, or modify existing bots to validate a code change.
 - A successful GitHub Actions run can mean the restarter deliberately skipped. Distinguish workflow/job success from a passed profitability gate and from successful bot creation.
+- Plan all same-parameter Futures Grid clones before the first create. All clones in a batch must share one leverage; never attempt to change leverage on a running bot.
+- Preserve the global running-bot guard between workflow runs. The same-run clone exception applies only to IDs created by that run; any unexpected running bot stops further creates.
+- Apply the 10% exchange buffer only after a finite Pionex pair-count ceiling is reached and leverage is 1x. Never apply it to an unlimited pair or before the pair ceiling is reached.
+- The LIVE workflow's read-only previous-run guard requires only actions:read. If GitHub run history cannot be checked, skip creation; do not broaden token permissions to write.
 - Preserve restart-only behavior: an already-running bot is not to be adjusted by this restarter.
 - Keep failures conservative. Missing, stale, malformed, contradictory, or unreconciled financial evidence must not be converted into a profitability pass.
 
@@ -42,6 +46,10 @@ This repository automates a real Pionex futures-grid restarter. Treat every chan
    node --check pionex-account-config.test.mjs
    node --check investment-cap.mjs
    node --check investment-cap.test.mjs
+   node --check clone-batch-planner.mjs
+   node --check clone-batch-planner.test.mjs
+   node --check github-run-safety.mjs
+   node --check github-run-safety.test.mjs
    node --check workflow-safety.test.mjs
    node pionex-restarter.mjs --self-test
    node pionex-bot-orders.test.mjs
@@ -49,6 +57,8 @@ This repository automates a real Pionex futures-grid restarter. Treat every chan
    node pionex-account-enabled.test.mjs
    node pionex-account-config.test.mjs
    node investment-cap.test.mjs
+   node clone-batch-planner.test.mjs
+   node github-run-safety.test.mjs
    node workflow-safety.test.mjs
    ~~~
 6. Inspect the final diff and confirm no workflow, schedule, secret, credential, or unrelated trading behavior changed. For documentation-only changes, still check links, commands, workflow names, and claims against the current repository.
