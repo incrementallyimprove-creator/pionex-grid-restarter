@@ -68,6 +68,54 @@ export function futuresGridPairBotLimit(base, quote) {
   return NO_PAIR_COUNT_LIMIT.has(pair) ? null : 5;
 }
 
+function resolveAccountTierLimit({
+  requiredCount,
+  averagePerCloneUnits,
+  maximumUnits,
+  effectivePairLimit,
+  decimals,
+  quoteToUsdtRate,
+}) {
+  let limit = effectivePairLimit;
+  let accountTier = "up-to-20";
+  if (effectivePairLimit <= 20 || requiredCount <= 20) {
+    return { limit, accountTier };
+  }
+  if (requiredCount > 50) {
+    const above200 = exceedsUsdThreshold(
+      averagePerCloneUnits, decimals, quoteToUsdtRate, 200,
+    );
+    if (above200 === true) {
+      return { limit, accountTier: "more-than-50-over-200-usdt-per-bot" };
+    }
+    const maximumAbove50 = exceedsUsdThreshold(
+      maximumUnits, decimals, quoteToUsdtRate, 50,
+    );
+    if (maximumAbove50 === true) {
+      return {
+        limit: Math.min(limit, 50),
+        accountTier: "up-to-50-at-more-than-50-usdt",
+      };
+    }
+    return {
+      limit: Math.min(limit, 20),
+      accountTier: above200 === null || maximumAbove50 === null
+        ? "conservative-20-cap-quote-usd-rate-unavailable"
+        : "up-to-20-because-tier-minimum-not-met",
+    };
+  }
+  const above50 = exceedsUsdThreshold(
+    averagePerCloneUnits, decimals, quoteToUsdtRate, 50,
+  );
+  if (above50 === true) return { limit, accountTier: "21-to-50-over-50-usdt-per-bot" };
+  return {
+    limit: Math.min(limit, 20),
+    accountTier: above50 === null
+      ? "conservative-20-cap-quote-usd-rate-unavailable"
+      : "up-to-20-because-tier-minimum-not-met",
+  };
+}
+
 /**
  * Plan the complete Futures Grid clone batch before the first create.
  *
@@ -143,11 +191,21 @@ export function planFuturesGridCloneBatch({
   if (originalRequiredCount > BigInt(Number.MAX_SAFE_INTEGER)) {
     return { action: "skip", reason: "required clone count exceeds safe integer range" };
   }
+  const originalAveragePerCloneUnits = availableUnits / originalRequiredCount;
+  const initialTier = resolveAccountTierLimit({
+    requiredCount: Number(originalRequiredCount),
+    averagePerCloneUnits: originalAveragePerCloneUnits,
+    maximumUnits,
+    effectivePairLimit,
+    decimals,
+    quoteToUsdtRate,
+  });
+  const initialCloneLimit = Math.min(effectivePairLimit, initialTier.limit);
 
-  // Capacity exhaustion triggers reserve mode, including when the template is
-  // already at 1x and cannot be stepped down further.
+  // The reserve activates when either the pair limit or an account investment
+  // tier constrains the number of clones required at the current leverage.
   const bufferActivated = Boolean(leverageReductionActivated) ||
-    originalRequiredCount > BigInt(effectivePairLimit);
+    originalRequiredCount > BigInt(initialCloneLimit);
   const deployableUnits = bufferActivated
     ? (availableUnits * BigInt(10_000 - bufferBps)) / 10_000n
     : availableUnits;
@@ -158,43 +216,17 @@ export function planFuturesGridCloneBatch({
   }
   const requiredCountNumber = Number(requiredCount);
   const averagePerCloneUnits = deployableUnits / requiredCount;
+  const finalTier = resolveAccountTierLimit({
+    requiredCount: requiredCountNumber,
+    averagePerCloneUnits,
+    maximumUnits,
+    effectivePairLimit,
+    decimals,
+    quoteToUsdtRate,
+  });
+  const accountTier = finalTier.accountTier;
+  const cloneLimit = Math.min(effectivePairLimit, finalTier.limit);
 
-  // Pionex's >20/>50 rules are investment thresholds, not a general count cap.
-  // They narrow only a reliably known capacity above 20. Unknown quote
-  // conversion is conservatively limited to 20 clones.
-  let accountTier = "up-to-20";
-  let accountTierLimit = effectivePairLimit;
-  if (effectivePairLimit > 20 && requiredCountNumber > 20) {
-    if (requiredCountNumber > 50) {
-      const above200 = exceedsUsdThreshold(averagePerCloneUnits, decimals, quoteToUsdtRate, 200);
-      if (above200 === true) {
-        accountTier = "more-than-50-over-200-usdt-per-bot";
-      } else {
-        const maximumAbove50 = exceedsUsdThreshold(maximumUnits, decimals, quoteToUsdtRate, 50);
-        if (maximumAbove50 === true) {
-          accountTierLimit = Math.min(accountTierLimit, 50);
-          accountTier = "up-to-50-at-more-than-50-usdt";
-        } else {
-          accountTierLimit = Math.min(accountTierLimit, 20);
-          accountTier = above200 === null || maximumAbove50 === null
-            ? "conservative-20-cap-quote-usd-rate-unavailable"
-            : "up-to-20-because-tier-minimum-not-met";
-        }
-      }
-    } else {
-      const above50 = exceedsUsdThreshold(averagePerCloneUnits, decimals, quoteToUsdtRate, 50);
-      if (above50 === true) {
-        accountTier = "21-to-50-over-50-usdt-per-bot";
-      } else {
-        accountTierLimit = Math.min(accountTierLimit, 20);
-        accountTier = above50 === null
-          ? "conservative-20-cap-quote-usd-rate-unavailable"
-          : "up-to-20-because-tier-minimum-not-met";
-      }
-    }
-  }
-
-  const cloneLimit = Math.min(effectivePairLimit, accountTierLimit);
   if (requiredCount > BigInt(cloneLimit) && leverageNumber > minimumLeverageNumber) {
     return {
       action: "reduce_leverage",
