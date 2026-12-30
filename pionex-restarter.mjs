@@ -3080,7 +3080,10 @@ async function run() {
     // see only bot IDs already created by this exact serialized workflow run.
     let finalRunningResult;
     try {
-      finalRunningResult = await fetchBotOrders(BOT_ORDER_STATUS.RUNNING, pionex, { maxPages: 100 });
+      // Only the newest page is needed here: any external bot created since
+      // the previous check must be newest. The final reconciliation paginates
+      // the complete running list once after the batch.
+      finalRunningResult = await fetchBotOrders(BOT_ORDER_STATUS.RUNNING, pionex);
     } catch (error) {
       return {
         message: createdBotIds.length
@@ -3099,13 +3102,16 @@ async function run() {
     const unexpectedRunning = finalRunningResult.orders.filter((item) =>
       !item?.buOrderId || !createdIdSet.has(String(item.buOrderId))
     );
-    if (finalRunningResult.hasMore || unexpectedRunning.length > 0) {
+    const runningPageOrderVerified = finalRunningResult.orders.length === 0
+      ? !finalRunningResult.hasMore
+      : finalRunningResult.newestFirst === true;
+    if (!runningPageOrderVerified || unexpectedRunning.length > 0) {
       return {
         message: createdBotIds.length
-          ? "PARTIAL BOT BATCH CREATED — an unexpected running bot appeared or the order list is incomplete; remaining creates stopped"
+          ? "PARTIAL BOT BATCH CREATED — newest running-order page was not verifiable or an unexpected running bot appeared; remaining creates stopped"
           : unexpectedRunning.length
             ? "A futures-grid bot appeared during validation — skip create"
-            : "Running-order list is incomplete before create — skip safely",
+            : "Newest running-order page could not be verified — skip safely",
         pair: `${base}_${quote}`,
         createdBotCount: createdBotIds.length,
         intendedCloneCount: cloneBatch.cloneCount,

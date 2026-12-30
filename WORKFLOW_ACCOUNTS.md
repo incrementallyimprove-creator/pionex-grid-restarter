@@ -85,5 +85,5 @@ is attempted. If GitHub history cannot be read, the restarter skips creation.
 This cooldown is shared across the three account jobs: a failed run for one
 account temporarily blocks new creation for the other accounts too. It is
 read-only and does not grant permission to dispatch, cancel, or modify
-workflows. The account job timeout is 30 minutes to allow a sequential
+workflows. The account job timeout is 180 minutes to allow a sequential
 multi-clone batch to finish. The external cron schedule is unchanged.

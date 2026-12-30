@@ -64,9 +64,14 @@ investment thresholds still apply.
   already running when the workflow starts, no new bot is created.
 - The only exception is inside the single workflow run that starts with no
   running Futures Grid bots. That run may create the complete planned batch.
-- Before every clone create, the running-order list is rechecked. Only IDs
-  already created by this batch are permitted; an unexpected running bot or
-  incomplete order list stops further creates.
+- Before every clone create, the newest running-order page is rechecked.
+  Pionex returns newest orders first; running-order `createTime` ordering must
+  be verified, and every ID on that page must belong to this batch. This keeps
+  the per-clone guard efficient even for large batches. The final reconciliation
+  paginates the complete running list once, up to the 100-page safety ceiling.
+  Every created ID must either be in that running list or have a verified
+  `finished` status from its per-order detail response. If the final list is
+  incomplete or an ID is missing, the run fails closed.
 - Every clone is verified from persisted order detail for grid range, row
   count, grid type, trend, leverage, quote investment, margin provenance when
   applicable, and both TP/SL values and types. A verification failure stops
@@ -85,7 +90,7 @@ investment thresholds still apply.
   requires only the workflow token's `actions:read` permission. If the GitHub
   history request fails, creation is skipped. This cooldown is shared across
   the three account jobs and is intentionally conservative.
-- The reusable account job has a 30-minute timeout to allow a large sequential
+- The reusable account job has a 180-minute timeout to allow a large sequential
   batch to complete. The external cron schedule and live workflow dispatch
   model are unchanged.
 

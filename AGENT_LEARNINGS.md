@@ -295,8 +295,7 @@ running bots. Each accepted clone is verified for persisted grid settings,
 leverage, investment, margin provenance when applicable, and TP/SL values
 and types. Before reporting success, every created ID must either be visible
 in the paginated running-order list or have a verified `finished` status from
-its per-order detail response. Running-list pagination is capped at 100 pages;
-an incomplete list or missing ID fails closed.
+its per-order detail response. Per-clone rechecks use only the newest running-order page, validate descending createTime, and stop if ordering cannot be verified or an unexpected bot appears. Final reconciliation paginates up to 100 pages and fails closed if incomplete. The account job timeout is 180 minutes to give large batches a single-run window.
 
 A read-only GitHub Actions history check adds a 10-minute cooldown after a
 failed LIVE workflow run to reduce the risk of a second create after an
