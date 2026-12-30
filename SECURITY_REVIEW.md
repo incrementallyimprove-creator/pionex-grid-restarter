@@ -159,3 +159,29 @@ changed. The clone planner and restarter regression suite are verified offline.
 The repository's existing post-merge read-only stop-configuration and HV
 verification workflows also ran and passed; they may query Pionex but do not
 create, modify, or cancel bots. No live trading mutation was performed.
+
+
+## 2026-12-30 follow-up — clone-capacity preflight and persistent reserve
+
+The batch planner now resolves the accurately known pair-specific clone limit
+or uses a conservative 20-clone fallback when the limit is unknown. The
+fallback is a planning guard, not a claim about Pionex's actual account-wide
+maximum. Once clone capacity is exhausted, the planner activates a 10% reserve
+from available capital before any create request and retains that reserve
+through every subsequent leverage probe. The reserve is not a per-bot haircut
+and is not available for squeezing in another clone.
+
+At each leverage level, the workflow re-queries the Pionex UI minimum and
+maximum, replans the entire batch against the 90% deployment budget, and
+selects the highest leverage that fits within the applicable clone limit.
+At minimum leverage, if aggregate exchange capacity is still lower than the
+90% budget, the workflow creates no more than that aggregate capacity and
+leaves the excess idle. If already at 1x when capacity is exhausted, the
+reserve still activates.
+
+The code path is preflight-only: no create request occurs until UI bounds,
+full-amount validation, spending precision and the planner agree. Existing
+no-retry behavior for ambiguous create outcomes, per-clone persisted-setting
+verification, and final order reconciliation remain mandatory. Offline tests
+do not establish live Pionex acceptance or current exchange policy. No live
+trading workflow may be dispatched for verification.
