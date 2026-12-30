@@ -1932,6 +1932,19 @@ function selfTest() {
   if (freeQuoteFromBalances(traderAccountOnly, "USDT") !== 0) {
     throw new Error("self-test must not spend manual Futures trader-account balance");
   }
+  const failedBalanceResponse = {
+    result: false,
+    data: { botAccount: { detail: { list: [{ coin: "USDT", free: "999" }] } } },
+  };
+  if (freeQuoteFromBalances(failedBalanceResponse, "USDT") !== 0) {
+    throw new Error("self-test must not use balance data from an unsuccessful API response");
+  }
+  const missingBalanceSuccessFlag = {
+    data: { botAccount: { detail: { list: [{ coin: "USDT", free: "999" }] } } },
+  };
+  if (freeQuoteFromBalances(missingBalanceSuccessFlag, "USDT") !== 0) {
+    throw new Error("self-test must require explicit result:true for balance data");
+  }
   const conflictingAccountAliases = {
     result: true,
     data: {
