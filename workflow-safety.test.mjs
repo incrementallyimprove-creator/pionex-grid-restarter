@@ -318,6 +318,8 @@ assert.match(restarterSource, /function isConfirmedCreateAck\(raw\)[\s\S]*raw\?\
   "a create acknowledgement must contain result:true and a bot order ID");
 assert.match(restarterSource, /const ok = isConfirmedCreateAck\(raw\)/,
   "the live create loop must use the tested acknowledgement predicate");
+assert.match(restarterSource, /function isAmbiguousCreateAck\(raw\)/,
+  "contradictory ID-bearing create rejections must be treated as ambiguous");
 assert.match(restarterSource, /expected\.buOrderId != null/,
   "persisted detail must reject a mismatched returned order ID when provided");
 assert.match(restarterSource, /investmentFrom: "USER"/,
