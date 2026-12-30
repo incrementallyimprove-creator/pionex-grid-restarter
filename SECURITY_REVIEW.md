@@ -189,22 +189,20 @@ trading workflow may be dispatched for verification.
 
 ## 2026-12-30 follow-up — current Pionex bot-count guidance and cooldown hardening
 
-A review of Pionex's current bot-count guide (last updated 2026-08-25)
-identified a stale pair-limit mapping in the earlier implementation. The
-older 2024 Futures Grid FAQ had treated BNB/USDT as having no fixed limit and
-all other non-major pairs as five. The current guide instead lists
-ADA/USDT, BNB/USDT, DOGE/USDT, SOL/USDT and XRP/USDT as allowing up to 20
-running bots per pair; it describes BTC/ETH perpetual pairs as having broader
-limits without publishing an exact maximum; other pairs can be limited to
-five. The planner now encodes the five named USDT pairs as 20, uses the
-conservative 20 fallback for BTC/ETH markets whose exact ceiling is
-unspecified, and retains five for other pairs. This deliberately does not
-infer a greater-than-20 ceiling from vague "broader limits" language.
+The previous revision mistakenly treated a generic 2021 grid-bot article as
+a current Futures Grid pair-limit source. That was incorrect: the article is
+not product-specific. The pair table was reverted to the dedicated Pionex
+Futures Grid Bot FAQ (published May 10, 2024): BTC/USDT, ETH/USDT, BNB/USDT
+and ETH/BTC have no published pair-specific cap; other coin pairs have a
+five-running-bot cap. The planner applies the conservative 20-clone fallback
+to the four no-cap pairs and five to all other pairs. It does not infer a
+higher limit from the generic article or from vague wording elsewhere.
 
-Source: https://www.pionex.com/blog/what-is-the-maximum-number-of-grid-separate-trades-i-can-open/
-(Pionex page last updated August 25, 2026). Pionex's live creation validation
-remains authoritative and may reject a lower count for an account-specific
-reason.
+The dedicated FAQ is more recent and product-specific than the conflicting
+2023 Futures Grid Neutral article. Pionex's live checkParams validation remains
+authoritative and may reject a lower count for account-specific reasons.
+
+Source: https://www.pionex.com/blog/futures-grid-bot-faq/
 
 The cross-run failed-LIVE history guard now requests up to 100 recent workflow
 runs rather than 20. It also fails closed if GitHub returns malformed run
