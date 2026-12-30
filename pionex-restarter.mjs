@@ -2794,7 +2794,7 @@ async function run() {
   if (checkRaw && checkRaw.result === false) {
     const msg = String(checkRaw.message || "");
     const minInv = toNum(checkRaw.data?.min_investment ?? checkRaw.data?.minInvestment);
-    if (minInv != null && minInv > freeNum) {
+    if (minInv != null && minInv > toNum(investment)) {
       const reason = exchangeReason(checkRaw);
       return {
         message: reason
@@ -2833,6 +2833,15 @@ async function run() {
       requestedInvestment = toNum(investment);
       leverageFallback.requestedInvestment = investment;
       leverageFallback.investmentPrecision = investmentPrecision;
+      if (cloneBatch) {
+        cloneBatch = {
+          ...cloneBatch,
+          investmentPerClone: investment,
+          totalInvestment: String(toNum(investment) * cloneBatch.cloneCount),
+          precisionAdjusted: true,
+        };
+        leverageFallback.cloneBatch = cloneBatch;
+      }
 
       try {
         lastCheckBody = { base, quote, buOrderData: buildCheckBuOrderData() };
@@ -2855,6 +2864,15 @@ async function run() {
         requestedInvestment = toNum(investment);
         leverageFallback.requestedInvestment = investment;
         leverageFallback.precisionFallbackCheckParamsMaxDecimals = spendDp;
+        if (cloneBatch) {
+          cloneBatch = {
+            ...cloneBatch,
+            investmentPerClone: investment,
+            totalInvestment: String(toNum(investment) * cloneBatch.cloneCount),
+            precisionOnlyCreateFallback: true,
+          };
+          leverageFallback.cloneBatch = cloneBatch;
+        }
         console.log(JSON.stringify({
           precisionOnlyCreateFallback,
           action: "attempt_create_with_original_quote_investment",
@@ -2888,8 +2906,7 @@ async function run() {
       if (
         /less than min investment/i.test(String(checkRaw.message || "")) &&
         minInvestment != null &&
-        minInvestment <= freeNum &&
-        toNum(investment) < minInvestment
+        minInvestment > toNum(investment)
       ) {
         const minimumAtSpendingPrecision = ceilDecimalString(
           minInvestmentRaw,
@@ -2898,7 +2915,7 @@ async function run() {
         const minimumAtSpendingPrecisionNum = toNum(minimumAtSpendingPrecision);
         if (
           minimumAtSpendingPrecisionNum != null &&
-          minimumAtSpendingPrecisionNum > freeNum
+          minimumAtSpendingPrecisionNum > toNum(investment)
         ) {
           return {
             message: "No valid quote investment fits the available balance at Pionex spending precision — skip create",
@@ -2945,82 +2962,193 @@ async function run() {
     }
   }
 
-  // Re-check immediately before the non-idempotent create POST. This closes
-  // the time-of-check/time-of-use window while balances, prices and parameters
-  // were being prepared, and also catches a bot started outside this workflow.
-  const finalRunningResult = await fetchBotOrders(BOT_ORDER_STATUS.RUNNING, pionex);
-  if (finalRunningResult.orders.length > 0 || finalRunningResult.hasMore) {
+  if (!cloneBatch || cloneBatch.action !== "create_batch" ||
+      !Number.isSafeInteger(cloneBatch.cloneCount) || cloneBatch.cloneCount < 1) {
     return {
-      message: finalRunningResult.orders.length > 0
-        ? "A futures-grid bot appeared during validation — skip create"
-        : "Running-order list is incomplete before create — skip safely",
+      message: "Clone batch was not safely planned — skip create",
       pair: `${base}_${quote}`,
-      runningBotIds: finalRunningResult.orders.map((item) => item.buOrderId).filter(Boolean),
+      cloneBatch,
+      leverageFallback,
       lastBotId: lastBot.buOrderId,
-      profitabilityStatus: profitabilityDecision.status,
-      profitabilityReason: profitabilityDecision.reason,
     };
   }
 
-  const createBody = { base, quote, note: BOT_NOTE, buOrderData: buildCreateBuOrderData() };
-  let raw;
-  try {
-    // This endpoint is non-idempotent. Never blindly retry a POST whose
-    // response is transient/ambiguous: Pionex may have accepted it already.
-    raw = await signedPost("/api/v1/bot/orders/futuresGrid/create", createBody);
-  } catch (error) {
-    const errorPayload = error?.response?.data || {
-      message: error?.message || String(error),
-      status: error?.status ?? null,
-      outcome: "unknown_after_create_request",
-    };
-    return {
-      message: "CREATE OUTCOME UNKNOWN — request may have reached Pionex; automatic retry intentionally disabled",
-      pair: `${base}_${quote}`,
-      lastBotId: lastBot.buOrderId,
-      lastProfit: profit,
-      profitSource,
-      profitabilityStatus: profitabilityDecision.status,
-      profitabilityReason: profitabilityDecision.reason,
+  const createdBotIds = [];
+  const cloneVerifications = [];
+  let lastOrder = null;
+  let lastRaw = null;
+  let lastStopConfigVerification = null;
+
+  for (let cloneIndex = 0; cloneIndex < cloneBatch.cloneCount; cloneIndex += 1) {
+    // The first iteration requires an empty running list. Later iterations may
+    // see only bot IDs already created by this exact serialized workflow run.
+    let finalRunningResult;
+    try {
+      finalRunningResult = await fetchBotOrders(BOT_ORDER_STATUS.RUNNING, pionex);
+    } catch (error) {
+      return {
+        message: createdBotIds.length
+          ? "PARTIAL BOT BATCH CREATED — running-order recheck failed; remaining creates stopped"
+          : "Could not verify running-order list before create — skip safely",
+        pair: `${base}_${quote}`,
+        createdBotCount: createdBotIds.length,
+        intendedCloneCount: cloneBatch.cloneCount,
+        createdBotIds,
+        error: error?.message || String(error),
+        cloneBatch,
+        leverageFallback,
+      };
+    }
+    const createdIdSet = new Set(createdBotIds.map(String));
+    const unexpectedRunning = finalRunningResult.orders.filter((item) =>
+      !item?.buOrderId || !createdIdSet.has(String(item.buOrderId))
+    );
+    if (finalRunningResult.hasMore || unexpectedRunning.length > 0) {
+      return {
+        message: createdBotIds.length
+          ? "PARTIAL BOT BATCH CREATED — an unexpected running bot appeared or the order list is incomplete; remaining creates stopped"
+          : unexpectedRunning.length
+            ? "A futures-grid bot appeared during validation — skip create"
+            : "Running-order list is incomplete before create — skip safely",
+        pair: `${base}_${quote}`,
+        createdBotCount: createdBotIds.length,
+        intendedCloneCount: cloneBatch.cloneCount,
+        createdBotIds,
+        unexpectedRunningCount: unexpectedRunning.length,
+        cloneBatch,
+        leverageFallback,
+      };
+    }
+
+    const createBody = { base, quote, note: BOT_NOTE, buOrderData: buildCreateBuOrderData() };
+    let raw;
+    try {
+      // Create is non-idempotent. Any transport/transient ambiguity stops the
+      // batch immediately; never retry or submit another clone after ambiguity.
+      raw = await signedPost("/api/v1/bot/orders/futuresGrid/create", createBody);
+    } catch (error) {
+      const errorPayload = error?.response?.data || {
+        message: error?.message || String(error),
+        status: error?.status ?? null,
+        outcome: "unknown_after_create_request",
+      };
+      return {
+        message: "CREATE OUTCOME UNKNOWN — request may have reached Pionex; remaining clone creates stopped and automatic retry is disabled",
+        pair: `${base}_${quote}`,
+        createdBotCount: createdBotIds.length,
+        intendedCloneCount: cloneBatch.cloneCount,
+        createdBotIds,
+        lastBotId: lastBot.buOrderId,
+        leverage,
+        investment,
+        createResult: errorPayload,
+        cloneBatch,
+        leverageFallback,
+      };
+    }
+
+    if (raw?.result === false && isTransientCreateError(raw)) {
+      return {
+        message: "CREATE OUTCOME UNKNOWN — Pionex returned a transient create error; remaining clone creates stopped and automatic retry is disabled",
+        pair: `${base}_${quote}`,
+        createdBotCount: createdBotIds.length,
+        intendedCloneCount: cloneBatch.cloneCount,
+        createdBotIds,
+        lastBotId: lastBot.buOrderId,
+        leverage,
+        investment,
+        createResult: raw,
+        cloneBatch,
+        leverageFallback,
+      };
+    }
+
+    const order = raw?.data || raw || {};
+    const ok = Boolean(order.buOrderId) && raw?.result !== false;
+    if (!ok) {
+      const reason = exchangeReason(raw, checkRaw);
+      return {
+        message: createdBotIds.length
+          ? `PARTIAL BOT BATCH CREATED — Pionex rejected clone ${cloneIndex + 1} of ${cloneBatch.cloneCount}${reason ? `: ${reason}` : ""}`
+          : reason ? `CREATE FAILED: ${reason}` : "CREATE FAILED",
+        pair: `${base}_${quote}`,
+        createdBotCount: createdBotIds.length,
+        intendedCloneCount: cloneBatch.cloneCount,
+        createdBotIds,
+        failedCloneIndex: cloneIndex + 1,
+        lastBotId: lastBot.buOrderId,
+        lastProfit: profit,
+        profitSource,
+        profitabilityStatus: profitabilityDecision.status,
+        profitabilityReason: profitabilityDecision.reason,
+        leverage,
+        investment,
+        createResult: raw,
+        cloneBatch,
+        leverageFallback,
+      };
+    }
+
+    createdBotIds.push(String(order.buOrderId));
+    lastOrder = order;
+    lastRaw = raw;
+    const expectedCloneConfiguration = {
+      ...resolvedStops,
+      top,
+      bottom,
+      row: rowCount,
+      gridType,
+      trend,
       leverage,
-      investment,
-      createResult: errorPayload,
+      quoteInvestment: investment,
+      ...(isCoinMargined
+        ? {
+            investCoin: quote,
+            investmentFrom: "USER",
+            cateType: "FUTURE_GRID_COIN_MARGINED",
+          }
+        : {}),
     };
+    lastStopConfigVerification = await verifyCreatedStopConfiguration(
+      order.buOrderId,
+      expectedCloneConfiguration,
+    );
+    cloneVerifications.push({
+      cloneIndex: cloneIndex + 1,
+      verified: lastStopConfigVerification.verified,
+      status: lastStopConfigVerification.status,
+      checks: lastStopConfigVerification.checks,
+      attempts: lastStopConfigVerification.attempts,
+    });
+    if (!lastStopConfigVerification.verified) {
+      return {
+        message: "BOT CREATED BUT STRATEGY / TAKE-PROFIT / STOP-LOSS CONFIGURATION NOT VERIFIED — remaining clone creates stopped",
+        pair: `${base}_${quote}`,
+        createdBotCount: createdBotIds.length,
+        intendedCloneCount: cloneBatch.cloneCount,
+        createdBotIds,
+        lastBotId: lastBot.buOrderId,
+        lastProfit: profit,
+        profitSource,
+        profitabilityStatus: profitabilityDecision.status,
+        profitabilityReason: profitabilityDecision.reason,
+        leverage,
+        investment,
+        cloneBatch,
+        cloneVerifications,
+        stopConfigVerification: lastStopConfigVerification,
+        createResult: raw,
+        leverageFallback,
+      };
+    }
   }
 
-  if (raw?.result === false && isTransientCreateError(raw)) {
-    return {
-      message: "CREATE OUTCOME UNKNOWN — Pionex returned a transient create error; automatic retry intentionally disabled",
-      pair: `${base}_${quote}`,
-      lastBotId: lastBot.buOrderId,
-      lastProfit: profit,
-      profitSource,
-      profitabilityStatus: profitabilityDecision.status,
-      profitabilityReason: profitabilityDecision.reason,
-      leverage,
-      investment,
-      createResult: raw,
-    };
-  }
-
-  const order = raw?.data || raw || {};
-  const ok = Boolean(order.buOrderId) && raw?.result !== false;
-  const createdTop = order?.buOrderData?.top || top;
-  const createdBottom = order?.buOrderData?.bottom || bottom;
-  const failReason = ok ? null : exchangeReason(raw, checkRaw);
-  const stopConfigVerification = ok
-    ? await verifyCreatedStopConfiguration(order.buOrderId, resolvedStops)
-    : null;
+  const createdTop = lastOrder?.buOrderData?.top || top;
+  const createdBottom = lastOrder?.buOrderData?.bottom || bottom;
   return {
-    message: ok
-      ? !stopConfigVerification?.verified
-        ? "BOT CREATED BUT TAKE-PROFIT / STOP-LOSS CONFIGURATION NOT VERIFIED"
-        : precisionOnlyCreateFallback
-          ? "BOT CREATED (precision-only checkParams mismatch; create accepted original quote amount)"
-          : "BOT CREATED (last bot was profitable, range recentered; TP/SL verified)"
-      : failReason
-        ? `CREATE FAILED: ${failReason}`
-        : "CREATE FAILED",
+    message: precisionOnlyCreateFallback
+      ? `BOT CREATED (${createdBotIds.length} same-parameter clones; precision-only checkParams mismatch accepted by create)`
+      : `BOT CREATED (${createdBotIds.length} same-parameter Futures Grid clones; all persisted settings verified)`,
     pair: `${base}_${quote}`,
     lastBotId: lastBot.buOrderId,
     lastProfit: profit,
@@ -3043,6 +3171,11 @@ async function run() {
     },
     midErrorPct: midErr != null ? midErr * 100 : null,
     investment,
+    totalInvestment: cloneBatch.totalInvestment,
+    unusedInvestment: cloneBatch.unusedInvestment,
+    cloneCount: createdBotIds.length,
+    createdBotIds,
+    cloneBatch,
     investmentPrecision,
     freeBefore: freeNum,
     leverage,
@@ -3060,12 +3193,13 @@ async function run() {
     slType: lossStopType,
     slSource: lossStopSource,
     resolvedStops,
-    stopConfigVerification,
+    stopConfigVerification: lastStopConfigVerification,
+    cloneVerifications,
     note: BOT_NOTE,
-    buOrderId: order.buOrderId || null,
-    status: order.status || null,
+    buOrderId: lastOrder?.buOrderId || null,
+    status: lastOrder?.status || null,
     checkResult: checkRaw,
-    createResult: raw,
+    createResult: lastRaw,
   };
 }
 
@@ -3078,6 +3212,7 @@ run()
       String(out.message || "").startsWith("CREATE FAILED") ||
       String(out.message || "").includes("NOT VERIFIED") ||
       String(out.message || "").includes("CREATE OUTCOME UNKNOWN") ||
+      String(out.message || "").includes("PARTIAL BOT BATCH CREATED") ||
       out.message === "Error"
     ) {
       process.exit(1);
