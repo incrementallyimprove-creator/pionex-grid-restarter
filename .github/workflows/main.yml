@@ -52,12 +52,12 @@ jobs:
     with:
       account_label: "Account 1"
     secrets:
-      PIONEX_ACCOUNT_ENABLED: ${{ secrets.PIONEX_ACCOUNT_1_ENABLED }}
+      PIONEX_ACCOUNT_ENABLED: ${{ secrets.PIONEX_ACCOUNT_ENABLED }}
       PIONEX_API_KEY: ${{ secrets.PIONEX_API_KEY }}
       PIONEX_API_SECRET: ${{ secrets.PIONEX_API_SECRET }}
-      PIONEX_PEER_1_ENABLED: ${{ secrets.PIONEX_ACCOUNT_2_ENABLED }}
+      PIONEX_PEER_1_ENABLED: ${{ secrets.PIONEX_ACCOUNT_ENABLED_0 }}
       PIONEX_PEER_1_API_KEY: ${{ secrets.PIONEX_API_KEY_0 }}
-      PIONEX_PEER_2_ENABLED: ${{ secrets.PIONEX_ACCOUNT_3_ENABLED }}
+      PIONEX_PEER_2_ENABLED: ${{ secrets.PIONEX_ACCOUNT_ENABLED_1 }}
       PIONEX_PEER_2_API_KEY: ${{ secrets.PIONEX_API_KEY_1 }}
 
   account_2:
@@ -68,12 +68,12 @@ jobs:
     with:
       account_label: "Account 2"
     secrets:
-      PIONEX_ACCOUNT_ENABLED: ${{ secrets.PIONEX_ACCOUNT_2_ENABLED }}
+      PIONEX_ACCOUNT_ENABLED: ${{ secrets.PIONEX_ACCOUNT_ENABLED_0 }}
       PIONEX_API_KEY: ${{ secrets.PIONEX_API_KEY_0 }}
       PIONEX_API_SECRET: ${{ secrets.PIONEX_API_SECRET_0 }}
-      PIONEX_PEER_1_ENABLED: ${{ secrets.PIONEX_ACCOUNT_1_ENABLED }}
+      PIONEX_PEER_1_ENABLED: ${{ secrets.PIONEX_ACCOUNT_ENABLED }}
       PIONEX_PEER_1_API_KEY: ${{ secrets.PIONEX_API_KEY }}
-      PIONEX_PEER_2_ENABLED: ${{ secrets.PIONEX_ACCOUNT_3_ENABLED }}
+      PIONEX_PEER_2_ENABLED: ${{ secrets.PIONEX_ACCOUNT_ENABLED_1 }}
       PIONEX_PEER_2_API_KEY: ${{ secrets.PIONEX_API_KEY_1 }}
 
   account_3:
@@ -84,10 +84,10 @@ jobs:
     with:
       account_label: "Account 3"
     secrets:
-      PIONEX_ACCOUNT_ENABLED: ${{ secrets.PIONEX_ACCOUNT_3_ENABLED }}
+      PIONEX_ACCOUNT_ENABLED: ${{ secrets.PIONEX_ACCOUNT_ENABLED_1 }}
       PIONEX_API_KEY: ${{ secrets.PIONEX_API_KEY_1 }}
       PIONEX_API_SECRET: ${{ secrets.PIONEX_API_SECRET_1 }}
-      PIONEX_PEER_1_ENABLED: ${{ secrets.PIONEX_ACCOUNT_1_ENABLED }}
+      PIONEX_PEER_1_ENABLED: ${{ secrets.PIONEX_ACCOUNT_ENABLED }}
       PIONEX_PEER_1_API_KEY: ${{ secrets.PIONEX_API_KEY }}
-      PIONEX_PEER_2_ENABLED: ${{ secrets.PIONEX_ACCOUNT_2_ENABLED }}
+      PIONEX_PEER_2_ENABLED: ${{ secrets.PIONEX_ACCOUNT_ENABLED_0 }}
       PIONEX_PEER_2_API_KEY: ${{ secrets.PIONEX_API_KEY_0 }}
