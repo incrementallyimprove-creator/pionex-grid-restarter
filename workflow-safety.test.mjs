@@ -13,6 +13,8 @@ const accountWorkflow = workflowText.get("_pionex-account.yml");
 assert.ok(live, "the canonical live workflow must exist");
 assert.match(live, /^permissions:\s*\n\s+contents:\s+read\b/m,
   "live workflow GITHUB_TOKEN permissions must be explicitly read-only");
+assert.match(live, /actions:\s*read/,
+  "the live workflow must grant only read access to previous-run history");
 assert.match(live, /concurrency:[\s\S]*?cancel-in-progress:\s*false/,
   "the live trading workflow must never cancel an active create/verify sequence");
 assert.match(live, /persist-credentials:\s*false/,
@@ -118,6 +120,10 @@ assert.match(testsWorkflow, /node pionex-account-config\.test\.mjs/,
   "the tests-only workflow must run account credential configuration tests");
 assert.match(testsWorkflow, /node --check investment-cap\.mjs/,
   "the tests-only workflow must syntax-check the investment cap helper");
+assert.match(testsWorkflow, /node --check clone-batch-planner\.mjs/,
+  "the tests-only workflow must syntax-check the clone-batch planner");
+assert.match(testsWorkflow, /node --check github-run-safety\.mjs/,
+  "the tests-only workflow must syntax-check the cross-run safety helper");
 assert.match(testsWorkflow, /node investment-cap\.test\.mjs/,
   "the tests-only workflow must run investment cap regression tests");
 assert.match(live, /node investment-cap\.test\.mjs/,
@@ -148,6 +154,8 @@ for (const removed of [
 for (const [name, content] of workflowText) {
   assert.doesNotMatch(content, /contents:\s*write/i,
     `workflow ${name} must not grant repository write permission`);
+  assert.doesNotMatch(content, /actions:\s*write/i,
+    `workflow ${name} must not grant Actions write permission`);
   assert.doesNotMatch(content, /\bgit\s+push\b/i,
     `workflow ${name} must not push code directly to a branch`);
 }
