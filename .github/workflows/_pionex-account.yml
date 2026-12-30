@@ -142,8 +142,12 @@ jobs:
           } > run-result.txt 2>&1
           EXIT=$?
           echo "exitCode=$EXIT" >> run-result.txt
-          # The repository is public. Emit the redacted status message only.
-          grep -E '"message":' run-result.txt | tail -1 || true
+          # Keep account-specific exchange messages and raw create responses off public logs.
+          if [ "$EXIT" -eq 0 ]; then
+            echo "$ACCOUNT_LABEL: restarter completed; detailed outcome withheld."
+          else
+            echo "$ACCOUNT_LABEL: restarter failed (exit $EXIT); batch state may be partial or ambiguous."
+          fi
           exit "$EXIT"
 
       - name: Job summary
@@ -155,6 +159,7 @@ jobs:
           CREDENTIAL_REASON: ${{ steps.credentials.outputs.reason }}
           HV_ALLOWED: ${{ steps.hv_gate.outputs.allowed }}
           HV_STATUS: ${{ steps.hv_gate.outputs.status }}
+          RESTARTER_OUTCOME: ${{ steps.restarter.outcome }}
         shell: bash
         run: |
           {
@@ -178,12 +183,14 @@ jobs:
               echo "**Result:** Skipped — the HV gate blocked or failed closed; the restarter was not run."
             elif [ ! -f run-result.txt ]; then
               echo "**Result:** No restarter output was produced; inspect the preceding step status."
+            elif [ "$RESTARTER_OUTCOME" != "success" ]; then
+              echo "**Result:** Restarter exited unsuccessfully. The clone batch may be partial or ambiguous; reconcile Pionex running and recent finished orders before any retry."
             else
               if grep -qiE 'BOT CREATED BUT.*NOT VERIFIED|STOP CONFIGURATION NOT VERIFIED' run-result.txt; then
                 echo "**Result:** Bot creation was accepted, but persisted strategy, leverage, investment, TP/SL settings were not verified. Treat this as an urgent protection failure; inspect the order before relying on it."
               elif grep -qiE 'PARTIAL BOT BATCH CREATED' run-result.txt; then
                 echo "**Result:** Only part of the planned clone batch was created. Do not retry manually until running orders and the create outcome have been reconciled."
-              elif grep -qiE 'BOT CREATED|created.*bot|createResult.*true' run-result.txt; then
+              elif grep -qE '^[[:space:]]{2}"message":[[:space:]]*"BOT CREATED \\(' run-result.txt; then
                 echo "**Result:** All planned clones were created and persisted strategy, leverage, investment, TP/SL settings were verified."
               elif grep -qiE 'GitHub live-run history safety check failed|Recent failed live workflow run' run-result.txt; then
                 echo "**Result:** Skipped — the cross-run reconciliation safety gate could not confirm a safe create window."
@@ -212,11 +219,7 @@ jobs:
               fi
 
               echo ""
-              echo "**Restarter outcome:**"
-              echo ""
-              echo '```'
-              grep -E '"message":' run-result.txt | tail -1 | sed -E 's/^[[:space:]]*"message":[[:space:]]*//' || true
-              echo '```'
+              echo "Detailed account-specific exchange responses are withheld from public logs."
             fi
 
             echo ""
