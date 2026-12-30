@@ -3472,7 +3472,7 @@ async function run() {
       trend,
       leverage,
       quoteInvestment: investment,
-      extraMargin: false,
+      extraMargin: "0",
       investmentFrom: "USER",
       ...(isCoinMargined
         ? {
