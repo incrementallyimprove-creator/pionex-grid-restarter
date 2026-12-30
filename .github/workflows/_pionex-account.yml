@@ -190,6 +190,8 @@ jobs:
                 echo "**Result:** Only part of the planned clone batch was created. Reconcile Pionex running and recent finished orders before any retry."
               elif grep -qE '^[[:space:]]{2}"message":[[:space:]]*"CREATE OUTCOME UNKNOWN' run-result.txt; then
                 echo "**Result:** Create outcome is ambiguous; no automatic retry was made. Reconcile Pionex orders before any retry."
+              elif grep -qi 'no longer available for U.S. IP' run-result.txt; then
+                echo "**Result:** Pionex rejected this market because the request came from a U.S. IP. The current hosted runner was provisioned in AWS us-west-2; use only an approved non-U.S. egress runner before retrying."
               else
                 echo "**Result:** Restarter exited unsuccessfully. The clone batch may be partial or ambiguous; reconcile Pionex running and recent finished orders before any retry."
               fi
