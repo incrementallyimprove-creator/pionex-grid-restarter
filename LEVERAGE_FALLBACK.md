@@ -6,17 +6,19 @@ same-parameter clone batch before submitting the first create request.
 
 ## Pair limits: known value first, conservative fallback otherwise
 
-The Pionex [Futures Grid Bot FAQ](https://www.pionex.com/blog/futures-grid-bot-faq/)
-states that there is no published pair-count ceiling for BTC/USDT, ETH/USDT,
-BNB/USDT and ETH/BTC. It states a maximum of **five running Futures Grid bots
-per pair** for other coin pairs.
+Pionex's current [bot-count guide](https://www.pionex.com/blog/what-is-the-maximum-number-of-grid-separate-trades-i-can-open/)
+(last updated August 25, 2026) supersedes the older 2024 FAQ mapping. It lists
+up to **20 running bots per pair** for ADA/USDT, BNB/USDT, DOGE/USDT, SOL/USDT
+and XRP/USDT. It describes BTC and ETH perpetual pairs as having broader limits
+but does not state an exact ceiling. Other pairs can be limited to **five**
+running bots per pair.
 
-The planner uses an accurately published or inferred pair limit when one
-exists. When no reliable maximum can be established, it does **not** interpret
-that absence as unlimited capacity: it assumes a conservative maximum of **20
-simultaneous clones**. A lower known pair limit always takes precedence. The
-fallback is a planning ceiling, not a claim that Pionex's actual account-wide
-maximum is 20.
+The planner uses those five named USDT pair limits as 20, uses five for other
+pairs, and applies a conservative maximum of **20 simultaneous clones** to
+BTC/ETH markets whose exact published ceiling is unspecified. Unknown
+markets also default to 20; absence of a published limit is never interpreted
+as unlimited capacity. The 20-clone fallback is a planning ceiling, not a
+claim that Pionex's actual account-wide maximum is 20.
 
 Pionex also documents actual-investment tiers: when the account runs more than
 20 bots, each bot's actual investment must be more than 50 USDT; when it runs
