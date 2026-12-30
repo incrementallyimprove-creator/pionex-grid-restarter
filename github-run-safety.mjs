@@ -74,9 +74,18 @@ export async function inspectRecentLiveRunFailures({
     }))
     .sort((a, b) => b.timestamp - a.timestamp);
 
-  const recent = recentFailures.find((run) => Number.isFinite(run.timestamp));
-  if (!recent) {
+  if (!recentFailures.length) {
     return { blocked: false, reason: "no recent failed live workflow run" };
+  }
+  const recent = recentFailures[0];
+  if (!Number.isFinite(recent.timestamp)) {
+    return {
+      blocked: true,
+      reason: "latest failed live workflow run has no valid timestamp",
+      previousRunId: recent.id,
+      previousConclusion: recent.conclusion,
+      previousUpdatedAt: recent.updatedAt,
+    };
   }
 
   const ageMs = now - recent.timestamp;
