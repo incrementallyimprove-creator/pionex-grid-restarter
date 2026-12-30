@@ -6,17 +6,30 @@ same-parameter clone batch before submitting the first create request.
 
 ## Pair limits: known value first, conservative fallback otherwise
 
-The Pionex [Futures Grid Bot FAQ](https://www.pionex.com/blog/futures-grid-bot-faq/)
-states that there is no published pair-count ceiling for BTC/USDT, ETH/USDT,
-BNB/USDT and ETH/BTC. It states a maximum of **five running Futures Grid bots
-per pair** for other coin pairs.
+The dedicated Pionex [Futures Grid Bot FAQ](https://www.pionex.com/blog/futures-grid-bot-faq/)
+(published May 10, 2024) states that BTC/USDT, ETH/USDT, BNB/USDT and ETH/BTC
+have no published pair-specific cap, while other coin pairs are limited to
+**five running bots per pair**.
 
-The planner uses an accurately published or inferred pair limit when one
-exists. When no reliable maximum can be established, it does **not** interpret
-that absence as unlimited capacity: it assumes a conservative maximum of **20
-simultaneous clones**. A lower known pair limit always takes precedence. The
-fallback is a planning ceiling, not a claim that Pionex's actual account-wide
-maximum is 20.
+For the four no-cap pairs, the planner applies the user's conservative
+**20-clone fallback**; it never interprets "no limit" as unlimited capacity.
+For every other pair, it uses the published five-bot cap. This is intentionally
+conservative because the FAQ does not publish an exact higher ceiling for
+those four markets. Pionex's live checkParams validation remains authoritative
+and can impose stricter account-specific limits.
+
+Available capital is read only from the documented balancesFull response
+data.botAccount.detail[] category with type=spot and an explicit free or
+available amount. The manual Futures traderAccount, undocumented account
+aliases, total balances, and non-spot categories are not spendable inputs.
+Every balance, ticker, symbol, order-detail and create response must have an
+explicit result:true; create additionally requires a bot order ID.
+
+The Bot API schema distinguishes the Futures Grid create field extraMargin
+(string amount) from the checkParams flag extra_margin (boolean). The create
+request explicitly sends extraMargin="0" and investmentFrom="USER"; persisted
+verification checks the returned amount is exactly zero and funding provenance
+is USER. Do not substitute the checkParams boolean field into the create body.
 
 Pionex also documents actual-investment tiers: when the account runs more than
 20 bots, each bot's actual investment must be more than 50 USDT; when it runs

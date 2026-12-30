@@ -1,3 +1,6 @@
+// The dedicated Pionex Futures Grid Bot FAQ (2024-05-10) says these markets
+// have no published pair-specific ceiling. The planner still applies the
+// user's conservative 20-clone fallback; null never means unlimited.
 const NO_PAIR_COUNT_LIMIT = new Set([
   "BTC/USDT",
   "ETH/USDT",
@@ -57,11 +60,13 @@ function normalizePairPart(value) {
 }
 
 /**
- * Pionex Futures Grid FAQ pair limits:
- * BTC/USDT, ETH/USDT, BNB/USDT and ETH/BTC have no published pair-count
- * ceiling; all other coin pairs are limited to five running Futures Grid bots.
- * null means no published fixed ceiling; planning must use the conservative
- * 20-clone fallback rather than treating null as unlimited.
+ * Dedicated Pionex Futures Grid Bot FAQ pair limits:
+ * - BTC/USDT, ETH/USDT, BNB/USDT and ETH/BTC: no published pair-count cap.
+ * - Other coin pairs: maximum five running Futures Grid bots per pair.
+ *
+ * Source: https://www.pionex.com/blog/futures-grid-bot-faq/
+ * (published May 10, 2024). A missing pair cap is never treated as unlimited:
+ * the planner resolves null to the conservative 20-clone fallback.
  */
 export function futuresGridPairBotLimit(base, quote) {
   const pair = normalizePairPart(base) + "/" + normalizePairPart(quote);

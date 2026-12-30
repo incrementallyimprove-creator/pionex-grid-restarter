@@ -44,7 +44,10 @@ function normalizeResults(raw) {
   if (nestedArrays.length > 1) throw new Error("Ambiguous Pionex results object contains multiple nested arrays");
 
   const entries = Object.entries(raw);
-  if (entries.length === 0) return [];
+  // Pionex's documented empty-list representation is result:true + results:null.
+  // An empty object is not a documented empty list and must not hide an
+  // unexpected/malformed response as "no running bots".
+  if (entries.length === 0) return null;
 
   // Accept object-encoded arrays only when keys are numeric and contiguous.
   const numericArray = entries.every(([key], index) => {
@@ -86,6 +89,9 @@ export function parseBotOrderPage(response) {
     const code = response?.code ? String(response.code) : "unknown_code";
     const message = response?.message ? String(response.message) : "no message";
     throw new Error("Pionex bot-order API rejected request: " + code + " — " + message);
+  }
+  if (response?.result !== true) {
+    throw new Error("Pionex bot-order API response is missing explicit result:true");
   }
 
   const data = response?.data && typeof response.data === "object" && !Array.isArray(response.data)

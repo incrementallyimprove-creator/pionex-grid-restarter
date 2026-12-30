@@ -39,7 +39,7 @@ export async function inspectRecentLiveRunFailures({
   );
   url.searchParams.set("branch", "main");
   url.searchParams.set("status", "completed");
-  url.searchParams.set("per_page", "20");
+  url.searchParams.set("per_page", "100");
 
   const response = await request(url.toString(), {
     method: "GET",
@@ -58,6 +58,15 @@ export async function inspectRecentLiveRunFailures({
   if (!Array.isArray(payload?.workflow_runs)) {
     throw new Error("GitHub live-run history response did not contain workflow_runs");
   }
+  if (payload.workflow_runs.some((run) =>
+    !run || typeof run !== "object" || run.id == null ||
+    typeof run.event !== "string" || typeof run.status !== "string" ||
+    (run.status === "completed" &&
+      (typeof run.conclusion !== "string" || !run.conclusion.trim() ||
+       typeof run.updated_at !== "string" || !Number.isFinite(Date.parse(run.updated_at))))
+  )) {
+    throw new Error("GitHub live-run history response contained a malformed workflow run");
+  }
 
   const recentFailures = payload.workflow_runs
     .filter((run) =>
@@ -69,8 +78,8 @@ export async function inspectRecentLiveRunFailures({
     .map((run) => ({
       id: String(run.id),
       conclusion: String(run.conclusion).toLowerCase(),
-      updatedAt: run.updated_at || run.created_at || null,
-      timestamp: Date.parse(run.updated_at || run.created_at || ""),
+      updatedAt: run.updated_at,
+      timestamp: Date.parse(run.updated_at),
     }))
     .sort((a, b) => b.timestamp - a.timestamp);
 

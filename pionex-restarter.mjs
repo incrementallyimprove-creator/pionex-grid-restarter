@@ -1102,6 +1102,125 @@ function selfTest() {
     throw new Error(`self-test must accept correctly persisted fallback TP/SL pairs: ${JSON.stringify(persistedFallbackPairs)}`);
   }
 
+  const expectedPersistedClone = {
+    ...intendedFallbackPairs,
+    base: "BTC",
+    quote: "USDT",
+    gridType: "arithmetic",
+    trend: "long",
+    row: 20,
+    leverage: 3,
+    quoteInvestment: "100",
+    extraMargin: "0",
+    investmentFrom: "USER",
+  };
+  const correctlyPersistedClone = verifyPersistedStopConfiguration({
+    base: "BTC",
+    quote: "USDT",
+    gridType: "arithmetic",
+    trend: "long",
+    row: 20,
+    leverage: 3,
+    quoteInvestment: "100",
+    extraMargin: "0",
+    investmentFrom: "USER",
+    profitStopType: "profit_ratio",
+    profitStop: "0.0015",
+    lossStopType: "profit_ratio",
+    lossStop: "-0.51",
+  }, expectedPersistedClone);
+  if (!correctlyPersistedClone.verified) {
+    throw new Error(`self-test must accept exact pair and no-extra-margin persisted settings: ${JSON.stringify(correctlyPersistedClone)}`);
+  }
+  const matchingOrderIdClone = verifyPersistedStopConfiguration({
+    buOrderId: "order-123",
+    base: "BTC",
+    quote: "USDT",
+    gridType: "arithmetic",
+    trend: "long",
+    row: 20,
+    leverage: 3,
+    quoteInvestment: "100",
+    extraMargin: "0",
+    investmentFrom: "USER",
+    profitStopType: "profit_ratio",
+    profitStop: "0.0015",
+    lossStopType: "profit_ratio",
+    lossStop: "-0.51",
+  }, { ...expectedPersistedClone, buOrderId: "order-123" });
+  if (!matchingOrderIdClone.verified) {
+    throw new Error("self-test must accept a matching returned order ID");
+  }
+  const mismatchedOrderIdClone = verifyPersistedStopConfiguration({
+    buOrderId: "order-999",
+    base: "BTC",
+    quote: "USDT",
+    gridType: "arithmetic",
+    trend: "long",
+    row: 20,
+    leverage: 3,
+    quoteInvestment: "100",
+    extraMargin: "0",
+    investmentFrom: "USER",
+    profitStopType: "profit_ratio",
+    profitStop: "0.0015",
+    lossStopType: "profit_ratio",
+    lossStop: "-0.51",
+  }, { ...expectedPersistedClone, buOrderId: "order-123" });
+  if (mismatchedOrderIdClone.verified) {
+    throw new Error("self-test must reject persisted details for a different order ID");
+  }
+  if (!isConfirmedCreateAck({ result: true, data: { buOrderId: "order-123" } })) {
+    throw new Error("self-test must accept a confirmed create acknowledgement");
+  }
+  if (isConfirmedCreateAck({ data: { buOrderId: "order-123" } }) ||
+      isConfirmedCreateAck({ result: false, data: { buOrderId: "order-123" } })) {
+    throw new Error("self-test must reject create acknowledgements without result:true");
+  }
+  if (!isAmbiguousCreateAck({ data: { buOrderId: "order-123" } }) ||
+      !isAmbiguousCreateAck({ result: false, data: { buOrderId: "order-123" } }) ||
+      !isAmbiguousCreateAck({ result: true, data: {} }) ||
+      isAmbiguousCreateAck({ result: false, data: {} })) {
+    throw new Error("self-test must classify missing, contradictory and ID-bearing create acknowledgements as ambiguous");
+  }
+
+  const unexpectedMarginClone = verifyPersistedStopConfiguration({
+    base: "BTC",
+    quote: "USDT",
+    gridType: "arithmetic",
+    trend: "long",
+    row: 20,
+    leverage: 3,
+    quoteInvestment: "100",
+    extraMargin: "1",
+    investmentFrom: "USER",
+    profitStopType: "profit_ratio",
+    profitStop: "0.0015",
+    lossStopType: "profit_ratio",
+    lossStop: "-0.51",
+  }, expectedPersistedClone);
+  if (unexpectedMarginClone.verified) {
+    throw new Error("self-test must reject persisted extra-margin settings that differ from the create request");
+  }
+  const wrongPairClone = verifyPersistedStopConfiguration({
+    base: "ETH",
+    quote: "USDT",
+    gridType: "arithmetic",
+    trend: "long",
+    row: 20,
+    leverage: 3,
+    quoteInvestment: "100",
+    extraMargin: "0",
+    investmentFrom: "USER",
+    profitStopType: "profit_ratio",
+    profitStop: "0.0015",
+    lossStopType: "profit_ratio",
+    lossStop: "-0.51",
+  }, expectedPersistedClone);
+  if (wrongPairClone.verified) {
+    throw new Error("self-test must reject persisted bot details for a different pair");
+  }
+
   const missingTemplateType = resolveRestartStops(
     "0.0042", "-0.37", "", "profit_ratio"
   );
@@ -1838,16 +1957,65 @@ function selfTest() {
   }
 
   const balanceWithFree = {
-    data: { botAccount: { detail: { list: [{ coin: "USDT", free: "12.5", balance: "100" }] } } },
+    result: true,
+    data: { botAccount: { detail: [{ type: "spot", list: [{ coin: "USDT", free: "12.5", balance: "100" }] }] } },
   };
   if (freeQuoteFromBalances(balanceWithFree, "USDT") !== 12.5) {
     throw new Error("self-test free quote must use the explicit free amount");
   }
   const balanceWithoutFree = {
-    data: { botAccount: { detail: { list: [{ coin: "USDT", balance: "100" }] } } },
+    result: true,
+    data: { botAccount: { detail: [{ type: "spot", list: [{ coin: "USDT", balance: "100" }] }] } },
   };
   if (freeQuoteFromBalances(balanceWithoutFree, "USDT") !== 0) {
     throw new Error("self-test total balance must never be treated as free capital");
+  }
+  const undocumentedMainAccountOnly = {
+    result: true,
+    data: { mainAccount: { detail: { list: [{ coin: "USDT", free: "999" }] } } },
+  };
+  if (freeQuoteFromBalances(undocumentedMainAccountOnly, "USDT") !== 0) {
+    throw new Error("self-test must not spend an undocumented mainAccount balance");
+  }
+  const traderAccountOnly = {
+    result: true,
+    data: { traderAccount: { detail: [{ balances: [{ coin: "USDT", free: "999" }] }] } },
+  };
+  if (freeQuoteFromBalances(traderAccountOnly, "USDT") !== 0) {
+    throw new Error("self-test must not spend manual Futures trader-account balance");
+  }
+  const failedBalanceResponse = {
+    result: false,
+    data: { botAccount: { detail: [{ type: "spot", list: [{ coin: "USDT", free: "999" }] }] } },
+  };
+  if (freeQuoteFromBalances(failedBalanceResponse, "USDT") !== 0) {
+    throw new Error("self-test must not use balance data from an unsuccessful API response");
+  }
+  const missingBalanceSuccessFlag = {
+    data: { botAccount: { detail: [{ type: "spot", list: [{ coin: "USDT", free: "999" }] }] } },
+  };
+  if (freeQuoteFromBalances(missingBalanceSuccessFlag, "USDT") !== 0) {
+    throw new Error("self-test must require explicit result:true for balance data");
+  }
+  const conflictingAccountAliases = {
+    result: true,
+    data: {
+      botAccount: { detail: [
+        { type: "spot", list: [{ coin: "USDT", free: "12.5" }] },
+        { type: "trader", list: [{ coin: "USDT", free: "999" }] },
+      ] },
+      mainAccount: { detail: { list: [{ coin: "USDT", free: "999" }] } },
+    },
+  };
+  if (freeQuoteFromBalances(conflictingAccountAliases, "USDT") !== 12.5) {
+    throw new Error("self-test must use only the documented Bot/Spot account balance");
+  }
+  const nonSpotCategoryOnly = {
+    result: true,
+    data: { botAccount: { detail: [{ type: "trader", list: [{ coin: "USDT", free: "999" }] }] } },
+  };
+  if (freeQuoteFromBalances(nonSpotCategoryOnly, "USDT") !== 0) {
+    throw new Error("self-test must ignore non-spot categories inside balancesFull");
   }
 
   console.log("self-test ok");
@@ -1904,27 +2072,25 @@ const signedGet = (path, query = "") => pionex("GET", path, query, "", true);
 const publicGet = (path, query = "") => pionex("GET", path, query, "", false);
 const signedPost = (path, bodyObj) => pionex("POST", path, "", JSON.stringify(bodyObj), true);
 function freeQuoteFromBalances(bal, quote) {
+  if (bal?.result !== true) return 0;
   let free = 0;
-  const roots = [
-    bal?.data?.botAccount?.detail,
-    bal?.botAccount?.detail,
-    bal?.data?.mainAccount?.detail,
-    bal?.mainAccount?.detail,
-    bal?.data?.accounts,
-  ];
-  for (const root of roots) {
-    if (!root) continue;
-    const blocks = Array.isArray(root) ? root : [root];
-    for (const block of blocks) {
-      const list = block?.list || block?.balances || (Array.isArray(block) ? block : null);
-      if (!list) continue;
-      for (const item of list) {
-        if (item?.coin === quote || item?.currency === quote) {
-          // Total balance can include locked funds. Only an explicit free /
-          // available field is spendable capital; never substitute balance.
-          const f = toNum(item.free ?? item.available);
-          if (f != null && f > free) free = f;
-        }
+  // Futures Grid robots draw from Pionex's documented Bot (Spot) account.
+  // balancesFull distinguishes that account from the manual Futures
+  // traderAccount. Require the documented detail[] -> type:"spot" -> list
+  // shape; do not infer spendable capital from undocumented aliases/categories.
+  const spotDetails = bal?.data?.botAccount?.detail;
+  if (!Array.isArray(spotDetails)) return 0;
+  for (const block of spotDetails) {
+    if (String(block?.type || "").trim().toLowerCase() !== "spot") continue;
+    const list = block?.list;
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      const itemCoin = String(item?.coin ?? item?.currency ?? "").trim().toUpperCase();
+      if (itemCoin === String(quote).trim().toUpperCase()) {
+        // Total balance can include locked funds. Only an explicit free /
+        // available field is spendable capital; never substitute balance.
+        const f = toNum(item.free ?? item.available);
+        if (f != null && f > free) free = f;
       }
     }
   }
@@ -1942,6 +2108,7 @@ async function resolveCurrentPrice(base, quote) {
   for (const sym of symbols) {
     try {
       const tick = await publicGet("/api/v1/market/tickers", `symbol=${encodeURIComponent(sym)}`);
+      if (tick?.result !== true) continue;
       const row =
         tick?.data?.tickers?.[0] ||
         tick?.tickers?.[0] ||
@@ -1962,6 +2129,7 @@ async function loadMarketSpec(base, quote) {
   const symbol = `${bare}_${quote}_PERP`;
   try {
     const info = await publicGet("/api/v1/common/symbols", `symbols=${symbol}`);
+    if (info?.result !== true) throw new Error("Pionex symbol response missing result:true");
     const row = info?.data?.symbols?.[0];
     if (row) {
       return {
@@ -1982,7 +2150,7 @@ function actorMeta() {
 }
 
 function extractFuturesGridOrderData(response) {
-  if (!response || typeof response !== "object" || response.result === false) return null;
+  if (!response || typeof response !== "object" || response.result !== true) return null;
   const candidates = [
     response?.data?.buOrderData,
     response?.data?.data?.buOrderData,
@@ -2083,6 +2251,8 @@ function verifyPersistedStopConfiguration(actual, expected) {
     });
   }
   const optionalStringChecks = [
+    ["base", expected.base, actual?.base],
+    ["quote", expected.quote, actual?.quote],
     ["gridType", expected.gridType, actual?.gridType ?? actual?.grid_type],
     ["trend", expected.trend, actual?.trend],
     ["investmentFrom", expected.investmentFrom, actual?.investmentFrom ?? actual?.investment_from],
@@ -2097,6 +2267,17 @@ function verifyPersistedStopConfiguration(actual, expected) {
       actual: actualValue ?? null,
       passed: String(actualValue ?? "").toUpperCase() === String(expectedValue).toUpperCase(),
     });
+  }
+  if (expected.buOrderId != null) {
+    const actualId = actual?.buOrderId ?? actual?.orderId ?? actual?.id;
+    if (actualId != null) {
+      checks.push({
+        field: "buOrderId",
+        expected: expected.buOrderId,
+        actual: actualId,
+        passed: String(actualId) === String(expected.buOrderId),
+      });
+    }
   }
   const optionalNumericChecks = [
     ["top", expected.top, actual?.top],
@@ -2128,6 +2309,20 @@ function verifyPersistedStopConfiguration(actual, expected) {
       passed: Number(actual?.leverage) === Number(expected.leverage),
     });
   }
+  if (expected.extraMargin != null) {
+    // The create API defines extraMargin as an amount string, not a boolean.
+    const expectedExtraMargin = toNum(expected.extraMargin);
+    const actualExtraMargin = actual?.extraMargin ?? actual?.extra_margin;
+    const actualExtraMarginAmount = toNum(actualExtraMargin);
+    checks.push({
+      field: "extraMargin",
+      expected: expected.extraMargin,
+      actual: actualExtraMargin ?? null,
+      passed: expectedExtraMargin != null &&
+        actualExtraMarginAmount != null &&
+        actualExtraMarginAmount === expectedExtraMargin,
+    });
+  }
   return {
     verified: checks.every((check) => check.passed),
     status: actual?.status ?? null,
@@ -2145,6 +2340,9 @@ async function verifyCreatedStopConfiguration(buOrderId, expected, maxAttempts =
         "/api/v1/bot/orders/futuresGrid/order",
         `buOrderId=${buOrderId}`,
       );
+      if (response?.result !== true) {
+        throw new Error("Pionex created-order detail response missing result:true");
+      }
       lastActual = extractFuturesGridOrderData(response);
       const verification = verifyPersistedStopConfiguration(lastActual, expected);
       attempts.push({
@@ -2176,6 +2374,9 @@ async function loadFuturesDetail(buOrderId) {
     "/api/v1/bot/orders/futuresGrid/order",
     `buOrderId=${encodeURIComponent(buOrderId)}`,
   );
+  if (response?.result !== true) {
+    throw new Error("Authoritative finished-order detail response missing result:true");
+  }
   const detail = extractFuturesGridOrderData(response);
   if (!detail || typeof detail !== "object" || Array.isArray(detail)) {
     throw new Error("Authoritative finished-order detail is unavailable; refusing to evaluate summary-only profitability");
@@ -2192,6 +2393,18 @@ function samePair(a, b) {
     String(a?.base || "").toUpperCase() === String(b?.base || "").toUpperCase() &&
     String(a?.quote || "").toUpperCase() === String(b?.quote || "").toUpperCase()
   );
+}
+
+function isConfirmedCreateAck(raw) {
+  const order = raw?.data || raw || {};
+  return raw?.result === true && Boolean(order?.buOrderId);
+}
+
+function isAmbiguousCreateAck(raw) {
+  const order = raw?.data || raw || {};
+  // Explicit result:false with no order ID is a definitive rejection. Any
+  // missing/contradictory envelope or ID-bearing rejection is ambiguous.
+  return raw?.result !== false || Boolean(order?.buOrderId);
 }
 
 function isTransientCreateError(raw) {
@@ -2460,6 +2673,8 @@ async function run() {
       trend,
       leverage,
       quoteInvestment: investment,
+      extraMargin: "0",
+      investmentFrom: "USER",
       profitStopType,
       profitStop,
       profitStopDelay: Number(d.profitStopDelay) || 0,
@@ -2470,8 +2685,6 @@ async function run() {
       ...(lossStopType === "price_limit" ? { lossStopLimitPrice } : {}),
     };
     if (isCoinMargined) {
-      buOrderData.extraMargin = "0";
-      buOrderData.investmentFrom = "USER";
       buOrderData.investCoin = quote;
       buOrderData.cateType = "FUTURE_GRID_COIN_MARGINED";
     }
@@ -3200,18 +3413,21 @@ async function run() {
     }
 
     const order = raw?.data || raw || {};
-    const ok = Boolean(order.buOrderId) && raw?.result !== false;
+    // The Pionex API envelope defines result:boolean. An order ID without an
+    // explicit result:true is not a confirmed create acknowledgement.
+    const ok = isConfirmedCreateAck(raw);
     if (!ok) {
       const reason = exchangeReason(raw, checkRaw);
-      if (raw?.result !== false) {
+      if (isAmbiguousCreateAck(raw)) {
         return {
-          message: "CREATE OUTCOME UNKNOWN — Pionex response did not confirm an order ID; remaining clone creates stopped and automatic retry is disabled",
+          message: "CREATE OUTCOME UNKNOWN — Pionex response did not confirm a successful create acknowledgement; remaining clone creates stopped and automatic retry is disabled",
           pair: `${base}_${quote}`,
           createdBotCount: createdBotIds.length,
           intendedCloneCount: cloneBatch.cloneCount,
           createdBotIds,
           failedCloneIndex: cloneIndex + 1,
           lastBotId: lastBot.buOrderId,
+          suspectedBotId: order?.buOrderId || null,
           leverage,
           investment,
           createResult: raw,
@@ -3246,6 +3462,9 @@ async function run() {
     lastRaw = raw;
     const expectedCloneConfiguration = {
       ...resolvedStops,
+      buOrderId: order.buOrderId,
+      base,
+      quote,
       top,
       bottom,
       row: rowCount,
@@ -3253,10 +3472,11 @@ async function run() {
       trend,
       leverage,
       quoteInvestment: investment,
+      extraMargin: "0",
+      investmentFrom: "USER",
       ...(isCoinMargined
         ? {
             investCoin: quote,
-            investmentFrom: "USER",
             cateType: "FUTURE_GRID_COIN_MARGINED",
           }
         : {}),

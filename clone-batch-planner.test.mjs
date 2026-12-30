@@ -9,7 +9,11 @@ assert.equal(futuresGridPairBotLimit("ETH", "USDT"), null);
 assert.equal(futuresGridPairBotLimit("BNB.PERP", "USDT"), null);
 assert.equal(futuresGridPairBotLimit("ETH.PERP", "BTC"), null);
 assert.equal(futuresGridPairBotLimit("SOL.PERP", "USDT"), 5);
+assert.equal(futuresGridPairBotLimit("ADA", "USDT"), 5);
+assert.equal(futuresGridPairBotLimit("XRP.PERP", "USDT"), 5);
+assert.equal(futuresGridPairBotLimit("DOGE", "USDT"), 5);
 assert.equal(futuresGridPairBotLimit("ada", "btc"), 5);
+assert.equal(futuresGridPairBotLimit("SOL", "BTC"), 5);
 
 const common = {
   availableInvestment: "250",

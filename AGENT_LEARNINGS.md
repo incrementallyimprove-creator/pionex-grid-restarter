@@ -371,3 +371,65 @@ pair fallback, known higher limits, account-tier boundaries, decimal precision,
 and invalid inputs. Verification must use the tests-only workflow; never
 dispatch the live trading workflow. No live Pionex mutation is allowed for
 code verification.
+
+
+## 16. Current Pionex pair limits and failed-run guard coverage (2026-12-30)
+
+The previous red-team revision misclassified a generic 2021 grid-bot
+article as a current Futures Grid pair-limit source. It is not product-specific
+and must not drive the Futures Grid pair table. The code was reverted to the
+dedicated Pionex Futures Grid Bot FAQ (published May 10, 2024): BTC/USDT,
+ETH/USDT, BNB/USDT and ETH/BTC have no published pair-specific cap; other coin
+pairs are limited to five. Apply the conservative 20-clone fallback to the
+four no-cap pairs, never unlimited capacity. Use five for other pairs. The
+dedicated FAQ is more recent and more product-specific than the conflicting
+2023 Futures Grid Neutral article; live checkParams validation remains
+authoritative.
+
+The 10-minute cross-run guard now requests 100 completed workflow runs rather
+than 20 and fails closed on malformed workflow-run entries. Tests cover a
+failure among the 100 returned runs and malformed history. This does not
+eliminate the residual time-based cooldown gap or replace an exchange
+idempotency key / durable create-intent latch.
+
+Source: https://www.pionex.com/blog/futures-grid-bot-faq/ (published May 10, 2024).
+
+Verification must remain tests-only. Never dispatch the LIVE workflow to
+test these changes; no trading mutation is permitted during code review.
+
+
+## 17. Pionex balancesFull account isolation and API envelope validation (2026-12-30)
+
+The current Pionex Wallet Open API schema for GET /api/v1/wallet/balancesFull
+distinguishes botAccount (Bot/Spot account) from traderAccount (manual Futures
+account). Futures Grid robots use the Primary/Main account rather than the
+separate manual Futures account. Spendable capital must therefore come only
+from the documented data.botAccount.detail[] category whose type is spot,
+and only from an explicit free or available field. Do not substitute balance,
+manual Futures funds, undocumented mainAccount/accounts aliases, or arbitrary
+categories. Require result:true; otherwise capital is zero and creation
+skips. Taking the maximum rather than summing multiple same-coin entries is
+deliberately conservative.
+
+Require explicit result:true on public ticker/symbol data and private
+finished/created order detail. A create is accepted only with both
+result:true and data.buOrderId. An ID-like field without the explicit
+success envelope, including result:false with an ID, is ambiguous and must
+stop the batch, exit nonzero and activate the cross-run cooldown. Never retry a non-idempotent create.
+
+Persisted clone verification includes base/quote, investmentFrom=USER and
+extraMargin amount zero in addition to the existing strategy and stop fields.
+The create API defines extraMargin as a string amount; checkParams uses the
+separate extra_margin boolean. Always send extraMargin="0" on create rather
+than confusing the two fields.
+The order-list parser likewise requires result:true; results:null is the
+documented empty-list representation, while {} is malformed and must fail
+closed.
+
+Sources:
+- https://github.com/pionex-official/pionex-open-api/blob/main/openapi_wallet.yaml
+- https://www.pionex.com/blog/pionex_neutral_futures_grid/
+- https://www.pionex.com/docs/api-docs/bot-api/general-info/basic-info
+- https://github.com/pionex-official/pionex-open-api/blob/main/openapi_bot.yaml
+
+Verification remains tests-only. Do not manually dispatch the live workflow.

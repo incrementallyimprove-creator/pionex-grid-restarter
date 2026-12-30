@@ -294,6 +294,38 @@ assert.match(restarterSource, /createdBotIds/,
   "the batch must track accepted create IDs to avoid treating its own clones as external bots");
 assert.match(restarterSource, /finishedVerifiedIds/,
   "a clone that finishes during the batch must be reconciled using its verified order-detail status");
+assert.match(restarterSource, /\["base", expected\.base, actual\?\.base\]/,
+  "persisted clone verification must confirm the returned base pair");
+assert.match(restarterSource, /\["quote", expected\.quote, actual\?\.quote\]/,
+  "persisted clone verification must confirm the returned quote pair");
+assert.match(restarterSource, /field: "extraMargin"/,
+  "persisted clone verification must confirm the requested no-extra-margin setting");
+assert.match(restarterSource, /const buildCreateBuOrderData = \(\) => \{[\s\S]*extraMargin: "0"/,
+  "every Futures Grid create request must send the API-defined zero extra-margin amount");
+assert.match(restarterSource, /expectedCloneConfiguration = \{[\s\S]*extraMargin: "0"/,
+  "every clone must verify the persisted zero extra-margin amount");
+assert.match(restarterSource, /bal\?\.result !== true/,
+  "capital must only be read from an explicitly successful Pionex balance response");
+assert.match(restarterSource, /bal\?\.data\?\.botAccount\?\.detail/,
+  "capital must come from the documented Bot/Spot account only");
+assert.doesNotMatch(restarterSource, /bal\?\.data\?\.traderAccount|bal\?\.data\?\.mainAccount|bal\?\.data\?\.accounts/,
+  "manual Futures and undocumented account aliases must never be treated as bot spendable capital");
+assert.match(restarterSource, /tick\?\.result !== true/,
+  "grid recentering must require an explicitly successful live ticker response");
+assert.match(restarterSource, /info\?\.result !== true/,
+  "market metadata must require an explicitly successful public API response");
+assert.match(restarterSource, /response\?\.result !== true/,
+  "order detail verification must require an explicitly successful Pionex response");
+assert.match(restarterSource, /function isConfirmedCreateAck\(raw\)[\s\S]*raw\?\.result === true && Boolean\(order\?\.buOrderId\)/,
+  "a create acknowledgement must contain result:true and a bot order ID");
+assert.match(restarterSource, /const ok = isConfirmedCreateAck\(raw\)/,
+  "the live create loop must use the tested acknowledgement predicate");
+assert.match(restarterSource, /function isAmbiguousCreateAck\(raw\)/,
+  "contradictory ID-bearing create rejections must be treated as ambiguous");
+assert.match(restarterSource, /expected\.buOrderId != null/,
+  "persisted detail must reject a mismatched returned order ID when provided");
+assert.match(restarterSource, /investmentFrom: "USER"/,
+  "every clone must verify user-funded investment provenance");
 assert.match(restarterSource, /finalOrderVisibility/,
   "success must require final reconciliation of every created clone");
 assert.equal((restarterSource.match(/maxPages: 100/g) || []).length, 1,
@@ -304,14 +336,26 @@ assert.equal((botOrderSource.match(/ordersNewestFirst\(orders, status\)/g) || []
   "all order-page return paths must validate timestamps using their status");
 assert.match(botOrderSource, /status === BOT_ORDER_STATUS\.FINISHED \? "closeTime" : "createTime"/,
   "finished and running order pages must use their respective timestamps");
+assert.match(botOrderSource, /response\?\.result !== true/,
+  "bot-order lists must require an explicit successful API response");
+assert.match(botOrderSource, /entries\.length === 0\) return null/,
+  "an empty object must not be interpreted as an empty bot-order list");
 assert.doesNotMatch(restarterSource, /(?:signedPost|signedGet)\s*\([^)]*adjustParams/i,
   "the restarter must not attempt to modify leverage on running bots");
 assert.match(clonePlannerSource, /BTC\/USDT[\s\S]*ETH\/USDT[\s\S]*BNB\/USDT[\s\S]*ETH\/BTC/,
-  "the planner must encode Pionex's documented no-pair-limit markets");
+  "the planner must encode the dedicated Futures Grid FAQ no-cap markets");
+assert.match(clonePlannerSource, /NO_PAIR_COUNT_LIMIT/,
+  "markets with no published pair cap must still resolve to the conservative 20-clone fallback");
+assert.match(clonePlannerSource, /return NO_PAIR_COUNT_LIMIT\.has\(pair\) \? null : 5;/,
+  "other pair markets must retain the conservative five-bot pair cap");
 assert.match(clonePlannerSource, /bufferBps/,
   "the 10% buffer must be a parameterized exact-decimal planner rule");
 assert.match(githubRunSafetySource, /https:\/\/api\.github\.com/,
   "the cross-run guard must use GitHub's API, not an arbitrary host");
+assert.match(githubRunSafetySource, /per_page",\s*"100"/,
+  "the cross-run guard must inspect up to 100 recent runs");
+assert.match(githubRunSafetySource, /malformed workflow run/,
+  "the cross-run guard must fail closed on malformed history entries");
 assert.match(githubRunSafetySource, /method:\s*"GET"/,
   "the cross-run guard must be read-only");
 assert.doesNotMatch(githubRunSafetySource, /method:\s*"(?:POST|PATCH|PUT|DELETE)"/,

@@ -35,7 +35,7 @@ const noFailures = await inspectRecentLiveRunFailures({
 assert.equal(noFailures.blocked, false);
 assert.match(seenRequest.url, /actions\/workflows\/main\.yml\/runs/);
 assert.match(seenRequest.url, /status=completed/);
-assert.match(seenRequest.url, /per_page=20/);
+assert.match(seenRequest.url, /per_page=100/);
 assert.equal(seenRequest.init.method, "GET");
 assert.equal(seenRequest.init.headers.Authorization, "Bearer test-token");
 
@@ -66,13 +66,33 @@ const cancelledRun = await inspectRecentLiveRunFailures({
 });
 assert.equal(cancelledRun.blocked, true);
 
-const invalidTimestamp = await inspectRecentLiveRunFailures({
-  ...base,
-  request: async () => mockResponse([
-    { id: 998, event: "workflow_dispatch", status: "completed", conclusion: "failure", updated_at: "not-a-date" },
-  ]),
-});
-assert.equal(invalidTimestamp.blocked, true);
+await assert.rejects(
+  () => inspectRecentLiveRunFailures({
+    ...base,
+    request: async () => mockResponse([
+      { id: 998, event: "workflow_dispatch", status: "completed", conclusion: "failure", updated_at: "not-a-date" },
+    ]),
+  }),
+  /malformed workflow run/,
+);
+await assert.rejects(
+  () => inspectRecentLiveRunFailures({
+    ...base,
+    request: async () => mockResponse([
+      { id: 998, event: "workflow_dispatch", status: "completed", updated_at: "2026-12-30T11:59:00Z" },
+    ]),
+  }),
+  /malformed workflow run/,
+);
+await assert.rejects(
+  () => inspectRecentLiveRunFailures({
+    ...base,
+    request: async () => mockResponse([
+      { id: 998, event: "workflow_dispatch", status: "completed", conclusion: "failure" },
+    ]),
+  }),
+  /malformed workflow run/,
+);
 
 await assert.rejects(
   () => inspectRecentLiveRunFailures({ ...base, token: "", request: async () => mockResponse([]) }),
@@ -92,5 +112,33 @@ await assert.rejects(
   }),
   /workflow_runs/,
 );
+await assert.rejects(
+  () => inspectRecentLiveRunFailures({
+    ...base,
+    request: async () => mockResponse([{ id: 1, event: "workflow_dispatch" }]),
+  }),
+  /malformed workflow run/,
+);
+
+const denseHistory = Array.from({ length: 99 }, (_, index) => ({
+  id: 2000 + index,
+  event: "workflow_dispatch",
+  status: "completed",
+  conclusion: "success",
+  updated_at: "2026-12-30T11:59:30Z",
+}));
+denseHistory.push({
+  id: 1900,
+  event: "workflow_dispatch",
+  status: "completed",
+  conclusion: "failure",
+  updated_at: "2026-12-30T11:59:00Z",
+});
+const denseHistoryFailure = await inspectRecentLiveRunFailures({
+  ...base,
+  request: async () => mockResponse(denseHistory),
+});
+assert.equal(denseHistoryFailure.blocked, true);
+assert.equal(denseHistoryFailure.previousRunId, "1900");
 
 console.log("GitHub live-run safety guard tests ok");
