@@ -227,7 +227,12 @@ export function planFuturesGridCloneBatch({
   const accountTier = finalTier.accountTier;
   const cloneLimit = Math.min(effectivePairLimit, finalTier.limit);
 
-  if (requiredCount > BigInt(cloneLimit) && leverageNumber > minimumLeverageNumber) {
+  const initialLeverageStepRequired = bufferActivated && !leverageReductionActivated;
+  const capacityStillExceededAfterReserve = requiredCount > BigInt(cloneLimit);
+  if (
+    (initialLeverageStepRequired || capacityStillExceededAfterReserve) &&
+    leverageNumber > minimumLeverageNumber
+  ) {
     return {
       action: "reduce_leverage",
       reason: "clone capacity exhausted; reduce leverage and re-plan the 90%-of-available-capital budget",
