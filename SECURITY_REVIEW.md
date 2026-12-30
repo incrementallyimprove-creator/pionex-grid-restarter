@@ -131,7 +131,9 @@ accepted clone is verified for persisted strategy settings, leverage,
 investment, margin provenance where applicable, and TP/SL value/type pairs.
 A failed or ambiguous create/verification stops all remaining creates.
 
-Final reconciliation paginates the running-order list up to the shared
+The per-clone recheck reads only the newest running-order page and validates
+its createTime ordering; any newly created unexpected bot must appear there.
+The final reconciliation paginates the running-order list up to the shared
 100-page reader ceiling. Each created ID must either be visible as running or
 have a verified `finished` status from its per-order detail response; the
 restarter does not scan the account's unbounded finished-order history.
@@ -150,7 +152,7 @@ exchange-supported idempotency key would be needed to close that window
 without relying on an exchange-consistency assumption. The code must continue
 to fail closed on ambiguous create responses and never retry them.
 
-The reusable account job timeout is 30 minutes to permit a large sequential
+The reusable account job timeout is 180 minutes to permit a large sequential
 batch. The external cron schedule, live dispatch model, account enable
 secrets, Pionex credentials, and account concurrency isolation were not
 changed. The clone planner and restarter regression suite are verified offline.
