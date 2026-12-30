@@ -111,3 +111,43 @@ The code-level review cannot prove the exchange's consistency delay, whether the
 The only workflow suitable for routine PR verification is .github/workflows/tests.yml. The zizmor.yml, hv-regression.yml and stop-config-audit.yml workflows are intended for static or read-only audit tasks. The canonical .github/workflows/main.yml is LIVE and must never be manually dispatched for testing.
 
 No trading workflow was dispatched as part of this red-team review.
+
+
+## 2026-12-30 follow-up — same-run clone batching
+
+The restarter now plans the full clone batch before the first create POST.
+For finite pair limits, leverage is stepped down only after the required clone
+count reaches the documented pair ceiling; the final leverage is selected
+before any clone is created, so every clone in the batch receives the same
+leverage. The 10% maximum-investment buffer is reserved for the 1x case after
+that finite pair ceiling is reached. Pairs without a documented pair-count
+ceiling use the published >20/>50 investment tiers instead.
+
+The global restart-only guard remains unchanged between runs. A batch can
+create additional clones only in the same execution that starts with no
+running Futures Grid bots. Before each additional create, the running list is
+rechecked and any unexpected bot or incomplete list stops the batch. Every
+accepted clone is verified for persisted strategy settings, leverage,
+investment, margin provenance where applicable, and TP/SL value/type pairs.
+A failed or ambiguous create/verification stops all remaining creates.
+
+A read-only GitHub Actions history guard now checks recent failed LIVE runs.
+It uses only `actions:read`, blocks creation for 10 minutes after a failed
+LIVE run, and fails closed if the history API cannot be checked. The guard is
+shared across all three account jobs, so a failure in one account temporarily
+pauses creation in the others. This is deliberate conservative coupling.
+
+**Residual risk:** the cooldown reduces but does not eliminate the cross-run
+ambiguous-create window. It is time-based rather than a durable create-intent
+latch; if Pionex accepts a create but keeps the bot invisible longer than the
+cooldown, a later run could still be eligible to create. A durable latch or an
+exchange-supported idempotency key would be needed to close that window
+without relying on an exchange-consistency assumption. The code must continue
+to fail closed on ambiguous create responses and never retry them.
+
+The reusable account job timeout is 30 minutes to permit a large sequential
+batch. The external cron schedule, live dispatch model, account enable
+secrets, Pionex credentials, and account concurrency isolation were not
+changed. The implementation is verified only by offline CI; no Pionex
+credentials or trading endpoints were used and no bot was created, modified,
+or cancelled.
