@@ -128,6 +128,7 @@ assert.match(testsWorkflow, /node investment-cap\.test\.mjs/,
   "the tests-only workflow must run investment cap regression tests");
 assert.match(live, /node investment-cap\.test\.mjs/,
   "the live workflow's offline tests gate must run investment cap regression tests before account jobs");
+const botOrderSource = readFileSync("pionex-bot-orders.mjs", "utf8");
 const restarterSource = readFileSync("pionex-restarter.mjs", "utf8");
 assert.match(restarterSource, /resolveInvestmentLimit/,
   "the production restarter must use the tested exchange maximum decision helper");
@@ -293,6 +294,10 @@ assert.equal((restarterSource.match(/maxPages: 100/g) || []).length, 1,
   "only the final full-account reconciliation should paginate beyond the first page");
 assert.match(restarterSource, /runningPageOrderVerified/,
   "intra-batch checks must validate the newest running-order page without scanning all history");
+assert.equal((botOrderSource.match(/ordersNewestFirst\(orders, status\)/g) || []).length, 3,
+  "all order-page return paths must validate timestamps using their status");
+assert.match(botOrderSource, /status === BOT_ORDER_STATUS\.FINISHED \? "closeTime" : "createTime"/,
+  "finished and running order pages must use their respective timestamps");
 assert.doesNotMatch(restarterSource, /(?:signedPost|signedGet)\s*\([^)]*adjustParams/i,
   "the restarter must not attempt to modify leverage on running bots");
 assert.match(clonePlannerSource, /BTC\/USDT[\s\S]*ETH\/USDT[\s\S]*BNB\/USDT[\s\S]*ETH\/BTC/,
