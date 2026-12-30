@@ -294,7 +294,7 @@ assert.equal((restarterSource.match(/maxPages: 100/g) || []).length, 1,
   "only the final full-account reconciliation should paginate beyond the first page");
 assert.match(restarterSource, /runningPageOrderVerified/,
   "intra-batch checks must validate the newest running-order page without scanning all history");
-assert.equal((botOrderSource.match(/ordersNewestFirst\(orders, status\)/g) || []).length, 3,
+assert.equal((botOrderSource.match(/ordersNewestFirst\(orders, status\)/g) || []).length, 4,
   "all order-page return paths must validate timestamps using their status");
 assert.match(botOrderSource, /status === BOT_ORDER_STATUS\.FINISHED \? "closeTime" : "createTime"/,
   "finished and running order pages must use their respective timestamps");
