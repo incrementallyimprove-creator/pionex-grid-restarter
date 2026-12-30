@@ -135,8 +135,11 @@ const knownLargerLimitUnknownQuoteRate = planFuturesGridCloneBatch({
   pairLimit: 30,
   quoteToUsdtRate: null,
 });
-assert.equal(knownLargerLimitUnknownQuoteRate.action, "reduce_leverage");
+assert.equal(knownLargerLimitUnknownQuoteRate.action, "create_batch");
+assert.equal(knownLargerLimitUnknownQuoteRate.cloneCount, 19);
 assert.equal(knownLargerLimitUnknownQuoteRate.effectiveCloneLimit, 20);
+assert.equal(knownLargerLimitUnknownQuoteRate.bufferApplied, true);
+assert.equal(knownLargerLimitUnknownQuoteRate.reservedInvestment, "126.00");
 
 const fiftyOneBotTierBoundary = planFuturesGridCloneBatch({
   ...common,
@@ -156,8 +159,11 @@ const fiftyOneBotsAtOnly200UsdEach = planFuturesGridCloneBatch({
   pairLimit: 60,
   quoteToUsdtRate: "1",
 });
-assert.equal(fiftyOneBotsAtOnly200UsdEach.action, "reduce_leverage");
-assert.equal(fiftyOneBotsAtOnly200UsdEach.effectiveCloneLimit, 50);
+assert.equal(fiftyOneBotsAtOnly200UsdEach.action, "create_batch");
+assert.equal(fiftyOneBotsAtOnly200UsdEach.cloneCount, 46);
+assert.equal(fiftyOneBotsAtOnly200UsdEach.bufferApplied, true);
+assert.equal(fiftyOneBotsAtOnly200UsdEach.effectiveCloneLimit, 60);
+assert.equal(fiftyOneBotsAtOnly200UsdEach.reservedInvestment, "1020.00");
 
 const coinQuotedTier = planFuturesGridCloneBatch({
   ...common,
