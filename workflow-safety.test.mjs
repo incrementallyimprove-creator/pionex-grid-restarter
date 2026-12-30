@@ -344,7 +344,7 @@ assert.match(clonePlannerSource, /BTC\/USDT[\s\S]*ETH\/USDT[\s\S]*BNB\/USDT[\s\S
   "the planner must encode the dedicated Futures Grid FAQ no-cap markets");
 assert.match(clonePlannerSource, /NO_PAIR_COUNT_LIMIT/,
   "markets with no published pair cap must still resolve to the conservative 20-clone fallback");
-assert.match(clonePlannerSource, /return 5;/,
+assert.match(clonePlannerSource, /return NO_PAIR_COUNT_LIMIT\.has\(pair\) \? null : 5;/,
   "other pair markets must retain the conservative five-bot pair cap");
 assert.match(clonePlannerSource, /bufferBps/,
   "the 10% buffer must be a parameterized exact-decimal planner rule");
