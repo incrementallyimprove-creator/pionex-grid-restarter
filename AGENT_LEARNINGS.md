@@ -414,11 +414,14 @@ deliberately conservative.
 Require explicit result:true on public ticker/symbol data and private
 finished/created order detail. A create is accepted only with both
 result:true and data.buOrderId. An ID-like field without the explicit
-success envelope is ambiguous and must stop the batch, exit nonzero and
-activate the cross-run cooldown. Never retry a non-idempotent create.
+success envelope, including result:false with an ID, is ambiguous and must
+stop the batch, exit nonzero and activate the cross-run cooldown. Never retry a non-idempotent create.
 
 Persisted clone verification includes base/quote, investmentFrom=USER and
-extraMargin false/zero in addition to the existing strategy and stop fields.
+extraMargin amount zero in addition to the existing strategy and stop fields.
+The create API defines extraMargin as a string amount; checkParams uses the
+separate extra_margin boolean. Always send extraMargin="0" on create rather
+than confusing the two fields.
 The order-list parser likewise requires result:true; results:null is the
 documented empty-list representation, while {} is malformed and must fail
 closed.
@@ -427,5 +430,6 @@ Sources:
 - https://github.com/pionex-official/pionex-open-api/blob/main/openapi_wallet.yaml
 - https://www.pionex.com/blog/pionex_neutral_futures_grid/
 - https://www.pionex.com/docs/api-docs/bot-api/general-info/basic-info
+- https://github.com/pionex-official/pionex-open-api/blob/main/openapi_bot.yaml
 
 Verification remains tests-only. Do not manually dispatch the live workflow.
