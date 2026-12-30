@@ -175,6 +175,43 @@ assert.equal(unorderedCalls, 1);
 assert.equal(unordered.hasMore, true);
 assert.equal(unordered.newestFirst, false);
 
+
+const runningNewestFirst = await fetchBotOrders(BOT_ORDER_STATUS.RUNNING, async () => ({
+  result: true,
+  data: {
+    results: [
+      { buOrderId: "running-newest", buOrderType: "futures_grid", createTime: 300 },
+      { buOrderId: "running-older", buOrderType: "futures_grid", createTime: 200 },
+    ],
+    nextPageToken: "running-more",
+  },
+}));
+assert.equal(runningNewestFirst.newestFirst, true);
+assert.equal(runningNewestFirst.hasMore, true);
+
+const runningUnordered = await fetchBotOrders(BOT_ORDER_STATUS.RUNNING, async () => ({
+  result: true,
+  data: {
+    results: [
+      { buOrderId: "running-older", buOrderType: "futures_grid", createTime: 100 },
+      { buOrderId: "running-newer", buOrderType: "futures_grid", createTime: 200 },
+    ],
+    nextPageToken: "running-more",
+  },
+}));
+assert.equal(runningUnordered.newestFirst, false);
+
+const runningMissingCreateTime = await fetchBotOrders(BOT_ORDER_STATUS.RUNNING, async () => ({
+  result: true,
+  data: {
+    results: [
+      { buOrderId: "running-no-create-time", buOrderType: "futures_grid" },
+    ],
+    nextPageToken: "running-more",
+  },
+}));
+assert.equal(runningMissingCreateTime.newestFirst, null);
+
 console.log("pionex bot-order regression tests ok");
 
 
