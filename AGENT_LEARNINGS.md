@@ -227,7 +227,10 @@ manually dispatch it for verification.
 See [WORKFLOW_ACCOUNTS.md](./WORKFLOW_ACCOUNTS.md) for all three exact secret
 names and owner setup steps.
 
-## 12. One-times leverage investment safety cap (2026-12-29)
+## 12. One-times leverage investment safety cap (2026-12-29; historical)
+
+> This records the former single-bot behavior. It is superseded by section 13 for multi-clone deployment.
+
 
 The restarter still uses the zero-investment
 `futuresGrid/checkParams` response with `extra_margin=false` to obtain the
