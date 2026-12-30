@@ -16,6 +16,7 @@ const common = {
   maximumInvestment: "100",
   minimumInvestment: "10",
   pairLimit: 5,
+  pairLimitSource: "published_pair_limit",
   leverage: 5,
   minimumLeverage: 1,
   decimals: 2,
@@ -27,124 +28,169 @@ assert.equal(threeClones.cloneCount, 3);
 assert.equal(threeClones.investmentPerClone, "83.33");
 assert.equal(threeClones.totalInvestment, "249.99");
 assert.equal(threeClones.bufferApplied, false);
-assert.equal(threeClones.leverage, 5,
-  "leverage must remain unchanged while the required clone count is below the pair limit");
+assert.equal(threeClones.leverage, 5);
 
-const atPairLimit = planFuturesGridCloneBatch({
-  ...common,
-  availableInvestment: "500",
-});
+const atPairLimit = planFuturesGridCloneBatch({ ...common, availableInvestment: "500" });
 assert.equal(atPairLimit.action, "create_batch");
 assert.equal(atPairLimit.cloneCount, 5);
 assert.equal(atPairLimit.investmentPerClone, "100.00");
-assert.equal(atPairLimit.bufferApplied, false,
-  "the 10% buffer must not apply when the full capital fits exactly across the pair limit");
+assert.equal(atPairLimit.bufferApplied, false);
 
-const pairLimitReached = planFuturesGridCloneBatch({
+const pairLimitReached = planFuturesGridCloneBatch({ ...common, availableInvestment: "501" });
+assert.equal(pairLimitReached.action, "reduce_leverage");
+assert.equal(pairLimitReached.leverageReductionActivated, true);
+assert.equal(pairLimitReached.bufferApplied, true);
+assert.equal(pairLimitReached.deployableInvestment, "450.90");
+assert.equal(pairLimitReached.reservedInvestment, "50.10");
+
+const firstReducedLeverage = planFuturesGridCloneBatch({
   ...common,
   availableInvestment: "501",
+  maximumInvestment: "125",
+  leverage: 4,
+  leverageReductionActivated: true,
 });
-assert.equal(pairLimitReached.action, "reduce_leverage",
-  "leverage reduction must begin only after the finite pair clone limit is reached");
+assert.equal(firstReducedLeverage.action, "create_batch");
+assert.equal(firstReducedLeverage.cloneCount, 4);
+assert.equal(firstReducedLeverage.investmentPerClone, "112.72");
+assert.equal(firstReducedLeverage.totalInvestment, "450.88");
+assert.equal(firstReducedLeverage.unusedInvestment, "50.12");
+assert.equal(firstReducedLeverage.bufferApplied, true);
+assert.equal(firstReducedLeverage.leverage, 4);
 
-const bufferedAtOneX = planFuturesGridCloneBatch({
-  ...common,
-  availableInvestment: "501",
-  leverage: 1,
-});
-assert.equal(bufferedAtOneX.action, "create_batch");
-assert.equal(bufferedAtOneX.cloneCount, 5);
-assert.equal(bufferedAtOneX.investmentPerClone, "90.00");
-assert.equal(bufferedAtOneX.bufferApplied, true);
-assert.equal(bufferedAtOneX.totalInvestment, "450.00");
-assert.equal(bufferedAtOneX.unusedInvestment, "51.00");
-
-const belowPairLimitNoBuffer = planFuturesGridCloneBatch({
-  ...common,
-  availableInvestment: "450",
-  leverage: 1,
-});
-assert.equal(belowPairLimitNoBuffer.cloneCount, 5);
-assert.equal(belowPairLimitNoBuffer.investmentPerClone, "90.00");
-assert.equal(belowPairLimitNoBuffer.bufferApplied, false);
-
-const noPairLimit = planFuturesGridCloneBatch({
+const furtherReductionRequired = planFuturesGridCloneBatch({
   ...common,
   availableInvestment: "1000",
+  leverageReductionActivated: true,
+});
+assert.equal(furtherReductionRequired.action, "reduce_leverage");
+assert.equal(furtherReductionRequired.deployableInvestment, "900.00");
+
+const minimumLeverageCapacityBound = planFuturesGridCloneBatch({
+  ...common,
+  availableInvestment: "1000",
+  leverage: 1,
+  minimumLeverage: 1,
+  leverageReductionActivated: true,
+});
+assert.equal(minimumLeverageCapacityBound.action, "create_batch");
+assert.equal(minimumLeverageCapacityBound.cloneCount, 5);
+assert.equal(minimumLeverageCapacityBound.investmentPerClone, "100.00");
+assert.equal(minimumLeverageCapacityBound.totalInvestment, "500.00");
+assert.equal(minimumLeverageCapacityBound.unusedInvestment, "500.00");
+assert.equal(minimumLeverageCapacityBound.bufferApplied, true);
+
+const minimumLeverageAlreadySelected = planFuturesGridCloneBatch({
+  ...common,
+  availableInvestment: "501",
+  leverage: 1,
+  minimumLeverage: 1,
+});
+assert.equal(minimumLeverageAlreadySelected.action, "create_batch");
+assert.equal(minimumLeverageAlreadySelected.cloneCount, 5);
+assert.equal(minimumLeverageAlreadySelected.totalInvestment, "450.90");
+assert.equal(minimumLeverageAlreadySelected.bufferApplied, true);
+
+const noPublishedPairLimitFallback = planFuturesGridCloneBatch({
+  ...common,
+  availableInvestment: "2500",
   maximumInvestment: "100",
   pairLimit: null,
-  quoteToUsdtRate: "1",
+  pairLimitSource: "unknown_assumed_20",
+  leverage: 5,
 });
-assert.equal(noPairLimit.action, "create_batch");
-assert.equal(noPairLimit.cloneCount, 10);
-assert.equal(noPairLimit.investmentPerClone, "100.00");
-assert.equal(noPairLimit.bufferApplied, false,
-  "unlimited pairs must not activate the 10% pair-cap buffer");
+assert.equal(noPublishedPairLimitFallback.action, "reduce_leverage");
+assert.equal(noPublishedPairLimitFallback.pairLimit, 20);
+assert.equal(noPublishedPairLimitFallback.effectiveCloneLimit, 20);
+assert.equal(noPublishedPairLimitFallback.pairLimitSource, "unknown_assumed_20");
 
-const twentyBotBoundary = planFuturesGridCloneBatch({
+const unknownPairBelowFallback = planFuturesGridCloneBatch({
   ...common,
-  availableInvestment: "1000",
-  maximumInvestment: "40",
+  availableInvestment: "1900",
+  maximumInvestment: "100",
   pairLimit: null,
-  quoteToUsdtRate: "1",
 });
-assert.equal(twentyBotBoundary.cloneCount, 20);
-assert.equal(twentyBotBoundary.investmentPerClone, "40.00");
-assert.equal(twentyBotBoundary.totalInvestment, "800.00");
-assert.match(twentyBotBoundary.accountTier, /up-to-20/);
+assert.equal(unknownPairBelowFallback.action, "create_batch");
+assert.equal(unknownPairBelowFallback.cloneCount, 19);
+assert.equal(unknownPairBelowFallback.pairLimit, 20);
+assert.equal(unknownPairBelowFallback.bufferApplied, false);
 
-const twentyOneBotsAboveThreshold = planFuturesGridCloneBatch({
+const knownLargerPairLimit = planFuturesGridCloneBatch({
   ...common,
   availableInvestment: "1260",
   maximumInvestment: "60",
-  pairLimit: null,
+  pairLimit: 30,
+  pairLimitSource: "accurately_inferred",
   quoteToUsdtRate: "1",
 });
-assert.equal(twentyOneBotsAboveThreshold.cloneCount, 21);
-assert.equal(twentyOneBotsAboveThreshold.investmentPerClone, "60.00");
-assert.match(twentyOneBotsAboveThreshold.accountTier, /21-to-50/);
+assert.equal(knownLargerPairLimit.action, "create_batch");
+assert.equal(knownLargerPairLimit.cloneCount, 21);
+assert.equal(knownLargerPairLimit.pairLimit, 30);
+assert.equal(knownLargerPairLimit.pairLimitSource, "accurately_inferred");
+assert.match(knownLargerPairLimit.accountTier, /21-to-50/);
 
-const fiftyBotBoundary = planFuturesGridCloneBatch({
+const knownLargerLimitUnknownQuoteRate = planFuturesGridCloneBatch({
   ...common,
-  availableInvestment: "10200",
-  maximumInvestment: "200",
-  pairLimit: null,
-  quoteToUsdtRate: "1",
+  availableInvestment: "1260",
+  maximumInvestment: "60",
+  pairLimit: 30,
+  quoteToUsdtRate: null,
 });
-assert.equal(fiftyBotBoundary.cloneCount, 50);
-assert.equal(fiftyBotBoundary.investmentPerClone, "200.00");
-assert.match(fiftyBotBoundary.accountTier, /up-to-50/);
+assert.equal(knownLargerLimitUnknownQuoteRate.action, "reduce_leverage");
+assert.equal(knownLargerLimitUnknownQuoteRate.effectiveCloneLimit, 20);
+assert.equal(knownLargerLimitUnknownQuoteRate.postReserveCloneLimit, 30);
+assert.equal(knownLargerLimitUnknownQuoteRate.requiredCloneCount, 21);
+assert.equal(knownLargerLimitUnknownQuoteRate.postReserveRequiredCloneCount, 19);
+assert.equal(knownLargerLimitUnknownQuoteRate.bufferApplied, true);
+const knownLargerAfterStepDown = planFuturesGridCloneBatch({
+  ...common,
+  availableInvestment: "1260",
+  maximumInvestment: "65",
+  pairLimit: 30,
+  quoteToUsdtRate: null,
+  leverage: 4,
+  leverageReductionActivated: true,
+});
+assert.equal(knownLargerAfterStepDown.action, "create_batch");
+assert.equal(knownLargerAfterStepDown.cloneCount, 18);
+assert.equal(knownLargerAfterStepDown.bufferApplied, true);
+assert.equal(knownLargerAfterStepDown.reservedInvestment, "126.00");
 
-const fiftyOneBotsAboveThreshold = planFuturesGridCloneBatch({
+const fiftyOneBotTierBoundary = planFuturesGridCloneBatch({
   ...common,
   availableInvestment: "10251",
   maximumInvestment: "201",
-  pairLimit: null,
+  pairLimit: 60,
   quoteToUsdtRate: "1",
 });
-assert.equal(fiftyOneBotsAboveThreshold.cloneCount, 51);
-assert.equal(fiftyOneBotsAboveThreshold.investmentPerClone, "201.00");
-assert.match(fiftyOneBotsAboveThreshold.accountTier, /more-than-50/);
+assert.equal(fiftyOneBotTierBoundary.action, "create_batch");
+assert.equal(fiftyOneBotTierBoundary.cloneCount, 51);
+assert.match(fiftyOneBotTierBoundary.accountTier, /more-than-50/);
+
+const fiftyOneBotsAtOnly200UsdEach = planFuturesGridCloneBatch({
+  ...common,
+  availableInvestment: "10200",
+  maximumInvestment: "201",
+  pairLimit: 60,
+  quoteToUsdtRate: "1",
+  leverage: 1,
+  minimumLeverage: 1,
+});
+assert.equal(fiftyOneBotsAtOnly200UsdEach.action, "create_batch");
+assert.equal(fiftyOneBotsAtOnly200UsdEach.cloneCount, 46);
+assert.equal(fiftyOneBotsAtOnly200UsdEach.bufferApplied, true);
+assert.equal(fiftyOneBotsAtOnly200UsdEach.effectiveCloneLimit, 60);
+assert.equal(fiftyOneBotsAtOnly200UsdEach.reservedInvestment, "1020.00");
 
 const coinQuotedTier = planFuturesGridCloneBatch({
   ...common,
   availableInvestment: "1260",
   maximumInvestment: "60",
-  pairLimit: null,
+  pairLimit: 30,
   quoteToUsdtRate: "1.5",
 });
-assert.equal(coinQuotedTier.cloneCount, 21,
-  "coin-quoted investment must be converted to USDT before applying the 20-bot tier");
-
-const unknownQuoteRate = planFuturesGridCloneBatch({
-  ...common,
-  availableInvestment: "1260",
-  maximumInvestment: "60",
-  pairLimit: null,
-  quoteToUsdtRate: null,
-});
-assert.equal(unknownQuoteRate.cloneCount, 20,
-  "unknown quote/USD conversion must conservatively stay within the 20-bot tier");
+assert.equal(coinQuotedTier.action, "create_batch");
+assert.equal(coinQuotedTier.cloneCount, 21);
 
 const precisionFloor = planFuturesGridCloneBatch({
   ...common,
@@ -174,6 +220,8 @@ for (const invalid of [
   { ...common, availableInvestment: "-1" },
   { ...common, decimals: 19 },
   { ...common, pairLimit: 0 },
+  { ...common, bufferBps: 0 },
+  { ...common, bufferBps: 500 },
 ]) {
   assert.equal(planFuturesGridCloneBatch(invalid).action, "skip");
 }

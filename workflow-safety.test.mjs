@@ -138,8 +138,14 @@ assert.match(restarterSource, /INVESTMENT_SAFETY_BUFFER_BPS = 1000/,
   "the one-times exchange maximum must use an exact 10% safety buffer");
 assert.match(restarterSource, /MAX_ONE_X_CAP_ADJUSTMENTS/,
   "one-times cap revalidation must be bounded and fail closed");
-assert.match(restarterSource, /oneXInvestmentSafetyCap/,
-  "the applied one-times investment cap must be auditable in the internal run result");
+assert.match(restarterSource, /leverageReductionSafetyBuffer/,
+  "the 10% available-capital reserve must be auditable after clone capacity is exhausted");
+assert.match(restarterSource, /UNKNOWN_PAIR_CLONE_LIMIT = 20/,
+  "unknown pair-count ceilings must use the conservative 20-clone fallback");
+assert.match(restarterSource, /leverageReductionActivated/,
+  "the 10% reserve state must persist through every leverage re-plan");
+assert.match(restarterSource, /pairLimit: effectivePairLimit/,
+  "all production planner passes must use the resolved known-or-fallback clone limit");
 assert.match(testsWorkflow, /node --check pionex-account-config\.mjs/,
   "the tests-only workflow must syntax-check the account credential helper");
 

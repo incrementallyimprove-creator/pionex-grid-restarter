@@ -22,7 +22,7 @@ This repository automates a real Pionex futures-grid restarter. Treat every chan
 - A successful GitHub Actions run can mean the restarter deliberately skipped. Distinguish workflow/job success from a passed profitability gate and from successful bot creation.
 - Plan all same-parameter Futures Grid clones before the first create. All clones in a batch must share one leverage; never attempt to change leverage on a running bot.
 - Preserve the global running-bot guard between workflow runs. The same-run clone exception applies only to IDs created by that run; any unexpected running bot stops further creates.
-- Apply the 10% exchange buffer only after a finite Pionex pair-count ceiling is reached and leverage is 1x. Never apply it to an unlimited pair or before the pair ceiling is reached.
+- Resolve an accurate exchange pair-count limit when available; otherwise use a conservative 20-clone fallback. Once the applicable clone capacity is exhausted, activate a mandatory 10% reserve from available capital before the first create and retain it at every lower leverage probe. Never spend the reserve to add another clone.
 - The LIVE workflow's read-only previous-run guard requires only actions:read. If GitHub run history cannot be checked, skip creation; do not broaden token permissions to write.
 - Preserve restart-only behavior: an already-running bot is not to be adjusted by this restarter.
 - Keep failures conservative. Missing, stale, malformed, contradictory, or unreconciled financial evidence must not be converted into a profitability pass.

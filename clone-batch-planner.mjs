@@ -5,10 +5,11 @@ const NO_PAIR_COUNT_LIMIT = new Set([
   "ETH/BTC",
 ]);
 
+const UNKNOWN_PAIR_CLONE_LIMIT = 20;
+const REQUIRED_LEVERAGE_REDUCTION_BUFFER_BPS = 1000;
+
 function parseDecimal(value) {
-  if (typeof value !== "string" && typeof value !== "number" && typeof value !== "bigint") {
-    return null;
-  }
+  if (typeof value !== "string" && typeof value !== "number" && typeof value !== "bigint") return null;
   const text = String(value).trim();
   const match = text.match(/^([+]?)((?:\d+)?)(?:\.(\d*))?(?:e([+-]?\d+))?$/i);
   if (!match || (!match[2] && !match[3])) return null;
@@ -26,9 +27,7 @@ function parseDecimal(value) {
 function toUnits(value, decimals, rounding = "floor") {
   const parsed = parseDecimal(value);
   if (!parsed || parsed.coefficient < 0n) return null;
-  if (parsed.scale <= decimals) {
-    return parsed.coefficient * (10n ** BigInt(decimals - parsed.scale));
-  }
+  if (parsed.scale <= decimals) return parsed.coefficient * (10n ** BigInt(decimals - parsed.scale));
   const divisor = 10n ** BigInt(parsed.scale - decimals);
   const quotient = parsed.coefficient / divisor;
   const remainder = parsed.coefficient % divisor;
@@ -59,49 +58,104 @@ function normalizePairPart(value) {
 
 /**
  * Pionex Futures Grid FAQ pair limits:
- * BTC/USDT, ETH/USDT, BNB/USDT and ETH/BTC have no pair-count limit;
- * all other coin pairs are limited to five running Futures Grid bots.
- * null means Pionex publishes no fixed pair-count ceiling for that pair.
+ * BTC/USDT, ETH/USDT, BNB/USDT and ETH/BTC have no published pair-count
+ * ceiling; all other coin pairs are limited to five running Futures Grid bots.
+ * null means no published fixed ceiling; planning must use the conservative
+ * 20-clone fallback rather than treating null as unlimited.
  */
 export function futuresGridPairBotLimit(base, quote) {
-  const pair = `${normalizePairPart(base)}/${normalizePairPart(quote)}`;
+  const pair = normalizePairPart(base) + "/" + normalizePairPart(quote);
   return NO_PAIR_COUNT_LIMIT.has(pair) ? null : 5;
 }
 
+function resolveAccountTierLimit({
+  requiredCount,
+  averagePerCloneUnits,
+  maximumUnits,
+  effectivePairLimit,
+  decimals,
+  quoteToUsdtRate,
+}) {
+  let limit = effectivePairLimit;
+  let accountTier = "up-to-20";
+  if (effectivePairLimit <= 20 || requiredCount <= 20) {
+    return { limit, accountTier };
+  }
+  if (requiredCount > 50) {
+    const above200 = exceedsUsdThreshold(
+      averagePerCloneUnits, decimals, quoteToUsdtRate, 200,
+    );
+    if (above200 === true) {
+      return { limit, accountTier: "more-than-50-over-200-usdt-per-bot" };
+    }
+    const maximumAbove50 = exceedsUsdThreshold(
+      maximumUnits, decimals, quoteToUsdtRate, 50,
+    );
+    if (maximumAbove50 === true) {
+      return {
+        limit: Math.min(limit, 50),
+        accountTier: "up-to-50-at-more-than-50-usdt",
+      };
+    }
+    return {
+      limit: Math.min(limit, 20),
+      accountTier: above200 === null || maximumAbove50 === null
+        ? "conservative-20-cap-quote-usd-rate-unavailable"
+        : "up-to-20-because-tier-minimum-not-met",
+    };
+  }
+  const above50 = exceedsUsdThreshold(
+    averagePerCloneUnits, decimals, quoteToUsdtRate, 50,
+  );
+  if (above50 === true) return { limit, accountTier: "21-to-50-over-50-usdt-per-bot" };
+  return {
+    limit: Math.min(limit, 20),
+    accountTier: above50 === null
+      ? "conservative-20-cap-quote-usd-rate-unavailable"
+      : "up-to-20-because-tier-minimum-not-met",
+  };
+}
+
 /**
- * Plan one same-parameter Futures Grid clone batch using exact decimal
- * arithmetic. The caller must probe Pionex checkParams at each leverage and
- * pass the exchange-returned min/max bounds.
+ * Plan the complete Futures Grid clone batch before the first create.
  *
- * Leverage is reduced by the caller only when a finite per-pair clone ceiling
- * prevents the available capital from fitting. The 10% buffer is applied only
- * at minimum leverage after that finite pair ceiling has been reached.
+ * Use an accurate exchange pair limit when known; otherwise null resolves to
+ * a conservative 20-clone ceiling. Once the applicable clone capacity is
+ * exhausted, reserve 10% of the original available capital before any create.
+ * Keep that reserve through every lower leverage probe. Select the highest
+ * leverage whose exchange maximum accommodates the 90% deployment budget
+ * within the clone limit. At minimum leverage, cap deployment at aggregate
+ * exchange capacity and leave the excess idle.
  *
- * For pairs without a fixed count ceiling, Pionex's published account-wide
- * investment tiers are respected: >20 bots require >50 USDT per bot and >50
- * bots require >200 USDT per bot. If the live quote/USD rate is unavailable,
- * the planner conservatively stays at 20 clones rather than guessing.
+ * Exact decimal/BigInt arithmetic is used throughout. The caller must probe
+ * Pionex checkParams at every leverage and pass the exchange-returned bounds.
  */
 export function planFuturesGridCloneBatch({
   availableInvestment,
   maximumInvestment,
   minimumInvestment,
   pairLimit = null,
+  pairLimitSource = null,
   leverage,
   minimumLeverage = 1,
   quoteToUsdtRate = null,
   decimals = 8,
-  bufferBps = 1000,
+  bufferBps = REQUIRED_LEVERAGE_REDUCTION_BUFFER_BPS,
+  leverageReductionActivated = false,
 } = {}) {
   const leverageNumber = Number(leverage);
   const minimumLeverageNumber = Number(minimumLeverage);
+  const effectivePairLimit = pairLimit == null ? UNKNOWN_PAIR_CLONE_LIMIT : pairLimit;
+  const resolvedPairLimitSource = pairLimitSource ||
+    (pairLimit == null ? "unknown_assumed_20" : "known_pair_limit");
+
   if (
     !Number.isSafeInteger(decimals) || decimals < 0 || decimals > 18 ||
     !Number.isSafeInteger(leverageNumber) || leverageNumber < 1 ||
     !Number.isSafeInteger(minimumLeverageNumber) || minimumLeverageNumber < 1 ||
     leverageNumber < minimumLeverageNumber ||
-    !Number.isSafeInteger(bufferBps) || bufferBps < 0 || bufferBps >= 10_000 ||
-    (pairLimit !== null && (!Number.isSafeInteger(pairLimit) || pairLimit < 1))
+    !Number.isSafeInteger(bufferBps) || bufferBps !== REQUIRED_LEVERAGE_REDUCTION_BUFFER_BPS ||
+    !Number.isSafeInteger(effectivePairLimit) || effectivePairLimit < 1
   ) {
     return { action: "skip", reason: "invalid clone-batch planning inputs" };
   }
@@ -133,109 +187,107 @@ export function planFuturesGridCloneBatch({
     };
   }
 
-  const requiredCount = ceilDiv(availableUnits, maximumUnits);
+  const originalRequiredCount = ceilDiv(availableUnits, maximumUnits);
+  if (originalRequiredCount > BigInt(Number.MAX_SAFE_INTEGER)) {
+    return { action: "skip", reason: "required clone count exceeds safe integer range" };
+  }
+  const originalAveragePerCloneUnits = availableUnits / originalRequiredCount;
+  const initialTier = resolveAccountTierLimit({
+    requiredCount: Number(originalRequiredCount),
+    averagePerCloneUnits: originalAveragePerCloneUnits,
+    maximumUnits,
+    effectivePairLimit,
+    decimals,
+    quoteToUsdtRate,
+  });
+  const initialCloneLimit = Math.min(effectivePairLimit, initialTier.limit);
+
+  // The reserve activates when either the pair limit or an account investment
+  // tier constrains the number of clones required at the current leverage.
+  const bufferActivated = Boolean(leverageReductionActivated) ||
+    originalRequiredCount > BigInt(initialCloneLimit);
+  const deployableUnits = bufferActivated
+    ? (availableUnits * BigInt(10_000 - bufferBps)) / 10_000n
+    : availableUnits;
+  const reservedUnits = availableUnits - deployableUnits;
+  const requiredCount = ceilDiv(deployableUnits, maximumUnits);
   if (requiredCount > BigInt(Number.MAX_SAFE_INTEGER)) {
     return { action: "skip", reason: "required clone count exceeds safe integer range" };
   }
   const requiredCountNumber = Number(requiredCount);
+  const averagePerCloneUnits = deployableUnits / requiredCount;
+  const finalTier = resolveAccountTierLimit({
+    requiredCount: requiredCountNumber,
+    averagePerCloneUnits,
+    maximumUnits,
+    effectivePairLimit,
+    decimals,
+    quoteToUsdtRate,
+  });
+  const accountTier = finalTier.accountTier;
+  const cloneLimit = Math.min(effectivePairLimit, finalTier.limit);
 
-  if (pairLimit !== null && requiredCount > BigInt(pairLimit)) {
-    if (leverageNumber > minimumLeverageNumber) {
-      return {
-        action: "reduce_leverage",
-        reason: "available capital exceeds the aggregate exchange maximum for the pair clone limit",
-        requiredCloneCount: requiredCountNumber,
-        pairLimit,
-        leverage: leverageNumber,
-        requiredInvestmentPerClone: fromUnits(ceilDiv(availableUnits, BigInt(pairLimit)), decimals),
-        maximumInvestment: fromUnits(maximumUnits, decimals),
-      };
-    }
-
-    const bufferedUnits = (maximumUnits * BigInt(10_000 - bufferBps)) / 10_000n;
-    const totalUnits = bufferedUnits * BigInt(pairLimit);
-    if (bufferedUnits < minimumUnits || bufferedUnits <= 0n || totalUnits <= 0n) {
-      return {
-        action: "skip",
-        reason: "10% buffered per-clone maximum is below the exchange minimum",
-        pairLimit,
-        maximumInvestment: fromUnits(maximumUnits, decimals),
-        bufferedInvestment: fromUnits(bufferedUnits, decimals),
-        minimumInvestment: fromUnits(minimumUnits, decimals),
-      };
-    }
+  const initialLeverageStepRequired = bufferActivated && !leverageReductionActivated;
+  const capacityStillExceededAfterReserve = requiredCount > BigInt(cloneLimit);
+  if (
+    (initialLeverageStepRequired || capacityStillExceededAfterReserve) &&
+    leverageNumber > minimumLeverageNumber
+  ) {
     return {
-      action: "create_batch",
-      cloneCount: pairLimit,
-      investmentPerClone: fromUnits(bufferedUnits, decimals),
-      totalInvestment: fromUnits(totalUnits, decimals),
-      unusedInvestment: fromUnits(availableUnits - totalUnits, decimals),
-      maximumInvestment: fromUnits(maximumUnits, decimals),
-      minimumInvestment: fromUnits(minimumUnits, decimals),
-      pairLimit,
+      action: "reduce_leverage",
+      reason: "clone capacity exhausted; reduce leverage and re-plan the 90%-of-available-capital budget",
+      requiredCloneCount: Number(initialLeverageStepRequired ? originalRequiredCount : requiredCount),
+      initialRequiredCloneCount: Number(originalRequiredCount),
+      postReserveRequiredCloneCount: requiredCountNumber,
+      pairLimit: effectivePairLimit,
+      effectiveCloneLimit: initialLeverageStepRequired ? initialCloneLimit : cloneLimit,
+      postReserveCloneLimit: cloneLimit,
+      pairLimitSource: resolvedPairLimitSource,
       leverage: leverageNumber,
+      minimumLeverage: minimumLeverageNumber,
+      leverageReductionActivated: true,
       bufferApplied: true,
       bufferBps,
-      accountTier: "pair-limited",
+      availableInvestment: fromUnits(availableUnits, decimals),
+      deployableInvestment: fromUnits(deployableUnits, decimals),
+      reservedInvestment: fromUnits(reservedUnits, decimals),
+      maximumInvestment: fromUnits(maximumUnits, decimals),
+      accountTier,
     };
   }
 
-  let cloneCount = requiredCountNumber;
-  let perCloneUnits = availableUnits / requiredCount;
-  let accountTier = "up-to-20";
-  if (cloneCount > 50) {
-    const above200 = exceedsUsdThreshold(perCloneUnits, decimals, quoteToUsdtRate, 200);
-    if (above200 === null) {
-      cloneCount = 20;
-      perCloneUnits = maximumUnits;
-      accountTier = "conservative-20-cap-quote-usd-rate-unavailable";
-    } else if (!above200) {
-      const maxAbove50 = exceedsUsdThreshold(maximumUnits, decimals, quoteToUsdtRate, 50);
-      if (maxAbove50) {
-        cloneCount = 50;
-        perCloneUnits = maximumUnits;
-        accountTier = "up-to-50-at-more-than-50-usdt";
-      } else {
-        cloneCount = 20;
-        perCloneUnits = maximumUnits;
-        accountTier = "up-to-20-because-maximum-is-not-over-50-usdt";
-      }
-    } else {
-      accountTier = "more-than-50-over-200-usdt-per-bot";
-    }
-  } else if (cloneCount > 20) {
-    const above50 = exceedsUsdThreshold(perCloneUnits, decimals, quoteToUsdtRate, 50);
-    if (above50 === null || !above50) {
-      cloneCount = 20;
-      perCloneUnits = maximumUnits;
-      accountTier = above50 === null
-        ? "conservative-20-cap-quote-usd-rate-unavailable"
-        : "up-to-20-because-tier-minimum-not-met";
-    } else {
-      accountTier = "21-to-50-over-50-usdt-per-bot";
-    }
+  let cloneCount;
+  let perCloneUnits;
+  if (requiredCount > BigInt(cloneLimit)) {
+    // At minimum leverage, aggregate exchange capacity is the hard stop.
+    // The 90% available-capital budget already limits deployment.
+    cloneCount = cloneLimit;
+    perCloneUnits = maximumUnits;
+  } else {
+    cloneCount = requiredCountNumber;
+    perCloneUnits = deployableUnits / requiredCount;
   }
 
-  if (perCloneUnits < minimumUnits || perCloneUnits <= 0n) {
-    const fullCount = availableUnits / maximumUnits;
-    if (fullCount <= 0n) {
-      return {
-        action: "skip",
-        reason: "no clone can meet the exchange minimum investment",
-        availableInvestment: fromUnits(availableUnits, decimals),
-        minimumInvestment: fromUnits(minimumUnits, decimals),
-      };
-    }
-    cloneCount = Number(fullCount);
-    perCloneUnits = maximumUnits;
+  if (cloneCount < 1 || perCloneUnits < minimumUnits || perCloneUnits <= 0n) {
+    return {
+      action: "skip",
+      reason: "planned per-clone investment cannot satisfy the exchange minimum",
+      availableInvestment: fromUnits(availableUnits, decimals),
+      deployableInvestment: fromUnits(deployableUnits, decimals),
+      reservedInvestment: fromUnits(reservedUnits, decimals),
+      minimumInvestment: fromUnits(minimumUnits, decimals),
+      pairLimit: effectivePairLimit,
+      effectiveCloneLimit: cloneLimit,
+      leverageReductionActivated: bufferActivated,
+    };
   }
 
   const totalUnits = perCloneUnits * BigInt(cloneCount);
-  if (totalUnits > availableUnits) {
-    return { action: "skip", reason: "clone-batch plan would exceed available capital" };
+  if (totalUnits > deployableUnits || totalUnits > availableUnits) {
+    return { action: "skip", reason: "clone-batch plan would exceed the deployable capital budget" };
   }
-  if (pairLimit !== null && cloneCount > pairLimit) {
-    return { action: "skip", reason: "clone-batch plan exceeds the pair-specific exchange limit" };
+  if (cloneCount > cloneLimit || cloneCount > effectivePairLimit) {
+    return { action: "skip", reason: "clone-batch plan exceeds the applicable exchange clone limit" };
   }
 
   return {
@@ -244,12 +296,18 @@ export function planFuturesGridCloneBatch({
     investmentPerClone: fromUnits(perCloneUnits, decimals),
     totalInvestment: fromUnits(totalUnits, decimals),
     unusedInvestment: fromUnits(availableUnits - totalUnits, decimals),
+    availableInvestment: fromUnits(availableUnits, decimals),
+    deployableInvestment: fromUnits(deployableUnits, decimals),
+    reservedInvestment: fromUnits(reservedUnits, decimals),
     maximumInvestment: fromUnits(maximumUnits, decimals),
     minimumInvestment: fromUnits(minimumUnits, decimals),
-    pairLimit,
+    pairLimit: effectivePairLimit,
+    effectiveCloneLimit: cloneLimit,
+    pairLimitSource: resolvedPairLimitSource,
     leverage: leverageNumber,
-    bufferApplied: false,
-    bufferBps: 0,
+    leverageReductionActivated: bufferActivated,
+    bufferApplied: bufferActivated,
+    bufferBps: bufferActivated ? bufferBps : 0,
     accountTier,
   };
 }

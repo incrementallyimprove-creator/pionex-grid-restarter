@@ -19,17 +19,18 @@ import { inspectRecentLiveRunFailures } from "./github-run-safety.mjs";
 //   3) split available capital into same-parameter clones when the pair allows
 //      multiple running Futures Grid bots. Plan the entire batch before creating
 //      any bot so every clone uses one common leverage and strategy configuration.
-//   4) only after a finite pair clone limit is reached, step leverage down for
-//      the whole planned batch; at 1x, use the 90%-of-exchange-maximum buffer.
-//      Pairs without a published pair-count ceiling use Pionex's investment tiers.
+//   4) use the accurately published pair clone limit, or a conservative 20-clone
+//      fallback when no reliable limit is known. Once that capacity is exhausted,
+//      activate a 10% reserve from available capital and keep it at every lower
+//      leverage probe. Select the final common leverage before the first create.
 //   5) recenter on live price, copying the template's grid type:
 //        geometric → preserve top/bottom ratio (same % per grid)
 //        arithmetic → preserve absolute width, UI-symmetric
 //   6) copy the template's grid geometry / TP / SL / trend unchanged.
-//      Preserve template leverage while the planned clone count remains below
-//      the pair ceiling. If the ceiling is reached, reduce leverage before the
-//      first create so all clones share the same leverage. Never modify a running
-//      bot's leverage; the public adjustParams API does not expose that setting.
+//      Preserve template leverage while the planned clone count fits. If clone
+//      capacity is exhausted, reserve 10% of available capital and re-plan at each
+//      lower leverage. Never modify a running bot's leverage; the public
+//      adjustParams API does not expose that setting.
 const FALLBACK_TP = "0.0015"; // +0.15% in Pionex ratio format
 const FALLBACK_SL = "-0.51"; // -51% in Pionex ratio format
 const MIN_GAP_MS = 220;
@@ -37,7 +38,8 @@ const BOT_NOTE = "API: pionex-grid-restarter (GitHub Actions)";
 const MAX_MID_ERR = 0.02; // 2% - altcoin volatility + formatPrice rounding on dense geometric grids
 const MIN_QUOTE_INVEST = 1; // skip create if free quote below this (USDT/USDC)
 const MIN_FUTURES_GRID_LEVERAGE = 1;
-const INVESTMENT_SAFETY_BUFFER_BPS = 1000; // 10% below Pionex's exact UI maximum at 1x.
+const INVESTMENT_SAFETY_BUFFER_BPS = 1000; // Mandatory 10% of available capital after clone-capacity exhaustion.
+const UNKNOWN_PAIR_CLONE_LIMIT = 20; // Conservative fallback when no accurate pair limit is available.
 const MAX_ONE_X_CAP_ADJUSTMENTS = 3; // Fail closed if repeated exchange validations do not converge.
 const API_REQUEST_TIMEOUT_MS = 20_000;
 // Bound leverage-probe work even if a stale or malformed template reports an
@@ -2501,12 +2503,15 @@ async function run() {
   let precisionOnlyCreateFallback = null;
   let requestedInvestment = toNum(investment);
   const pairLimit = futuresGridPairBotLimit(base, quote);
+  const effectivePairLimit = pairLimit ?? UNKNOWN_PAIR_CLONE_LIMIT;
+  const pairLimitSource = pairLimit == null ? "unknown_assumed_20" : "published_pair_limit";
   let quoteToUsdtRate = quote === "USDT" ? "1" : null;
-  if (pairLimit === null && quote !== "USDT") {
+  if (effectivePairLimit > 20 && quote !== "USDT") {
     const quoteUsd = await resolveCurrentPrice(quote, "USDT");
     if (quoteUsd.price > 0) quoteToUsdtRate = String(quoteUsd.price);
   }
   let cloneBatch = null;
+  let leverageReductionActivated = false;
   let stricterFullCheckMax = null;
   let clonePlanAdjustments = 0;
   const leverageFallback = {
@@ -2516,6 +2521,9 @@ async function run() {
     availableCapital: freeNum,
     requestedInvestment: investment,
     pairLimit,
+    effectivePairLimit,
+    pairLimitSource,
+    leverageReductionActivated: false,
     quoteToUsdtRateAvailable: quoteToUsdtRate != null,
     cloneBatch: null,
     maxInvestment: null,
@@ -2546,28 +2554,32 @@ async function run() {
     requestedInvestment = toNum(investment);
     leverageFallback.requestedInvestment = investment;
     leverageFallback.selectedLeverage = leverage;
+    leverageFallback.leverageReductionActivated = Boolean(plan.leverageReductionActivated);
     leverageFallback.cloneBatch = cloneBatch;
     leverageFallback.investmentCap.finalInvestment = investment;
     if (plan.bufferApplied) {
       const event = {
         source,
         leverage,
-        pairLimit,
+        publishedPairLimit: pairLimit,
+        effectivePairLimit: plan.pairLimit,
+        pairLimitSource: plan.pairLimitSource,
         cloneCount: plan.cloneCount,
         previousInvestment: freeNum,
         finalInvestment: investment,
         exchangeMaxInvestment: plan.maximumInvestment,
-        bufferedMaximumInvestment: investment,
         minimumInvestment: plan.minimumInvestment,
-        bufferBps: INVESTMENT_SAFETY_BUFFER_BPS,
+        bufferBps: plan.bufferBps,
         availableCapital: freeNum,
+        deployableCapital: plan.deployableInvestment,
+        reservedCapital: plan.reservedInvestment,
         totalInvestment: plan.totalInvestment,
         idleCapitalEstimate: plan.unusedInvestment,
       };
       leverageFallback.investmentCap.applied = true;
       leverageFallback.investmentCap.adjustmentCount += 1;
       leverageFallback.investmentCap.events.push(event);
-      console.log(JSON.stringify({ oneXInvestmentSafetyCap: event }));
+      console.log(JSON.stringify({ leverageReductionSafetyBuffer: event }));
     }
     return requestedInvestment != null && requestedInvestment > 0;
   };
@@ -2644,12 +2656,14 @@ async function run() {
       availableInvestment: freeNum,
       maximumInvestment: effectiveMaximum,
       minimumInvestment: uiBounds.minInvestmentExact ?? uiBounds.minInvestment,
-      pairLimit,
+      pairLimit: effectivePairLimit,
+      pairLimitSource,
       leverage,
       minimumLeverage: MIN_FUTURES_GRID_LEVERAGE,
       quoteToUsdtRate,
       decimals: investmentPrecision,
       bufferBps: INVESTMENT_SAFETY_BUFFER_BPS,
+      leverageReductionActivated,
     });
     if (clonePlan.action === "skip") {
       return {
@@ -2665,15 +2679,23 @@ async function run() {
       };
     }
     if (clonePlan.action === "reduce_leverage") {
+      leverageReductionActivated = true;
+      leverageFallback.leverageReductionActivated = true;
       const previousLeverage = leverage;
       leverage = stepDownLeverage(leverage);
       stricterFullCheckMax = null;
       const step = {
-        source: "finite_pair_clone_capacity",
+        source: "clone_capacity_exhausted",
         fromLeverage: previousLeverage,
         toLeverage: leverage,
         requiredCloneCount: clonePlan.requiredCloneCount,
+        initialRequiredCloneCount: clonePlan.initialRequiredCloneCount,
+        postReserveRequiredCloneCount: clonePlan.postReserveRequiredCloneCount,
         pairLimit: clonePlan.pairLimit,
+        effectiveCloneLimit: clonePlan.effectiveCloneLimit,
+        postReserveCloneLimit: clonePlan.postReserveCloneLimit,
+        deployableCapital: clonePlan.deployableInvestment,
+        reservedCapital: clonePlan.reservedInvestment,
         availableCapital: freeNum,
         uiDisplayedMaxInvestment: uiBounds.maxInvestment,
       };
@@ -2754,12 +2776,14 @@ async function run() {
         maximumInvestment: effectiveMaximum,
         minimumInvestment: fullCheckBounds.minInvestmentExact ??
           fullCheckBounds.minInvestment ?? uiBounds.minInvestmentExact ?? uiBounds.minInvestment,
-        pairLimit,
+        pairLimit: effectivePairLimit,
+        pairLimitSource,
         leverage,
         minimumLeverage: MIN_FUTURES_GRID_LEVERAGE,
         quoteToUsdtRate,
         decimals: investmentPrecision,
         bufferBps: INVESTMENT_SAFETY_BUFFER_BPS,
+        leverageReductionActivated,
       });
       if (fullPlan.action === "skip") {
         return {
@@ -2778,15 +2802,23 @@ async function run() {
         };
       }
       if (fullPlan.action === "reduce_leverage") {
+        leverageReductionActivated = true;
+        leverageFallback.leverageReductionActivated = true;
         const previousLeverage = leverage;
         leverage = stepDownLeverage(leverage);
         stricterFullCheckMax = null;
         const step = {
-          source: "stricter_full_amount_check_pair_clone_capacity",
+          source: "stricter_full_check_clone_capacity_exhausted",
           fromLeverage: previousLeverage,
           toLeverage: leverage,
           requiredCloneCount: fullPlan.requiredCloneCount,
+          initialRequiredCloneCount: fullPlan.initialRequiredCloneCount,
+          postReserveRequiredCloneCount: fullPlan.postReserveRequiredCloneCount,
           pairLimit: fullPlan.pairLimit,
+          effectiveCloneLimit: fullPlan.effectiveCloneLimit,
+          postReserveCloneLimit: fullPlan.postReserveCloneLimit,
+          deployableCapital: fullPlan.deployableInvestment,
+          reservedCapital: fullPlan.reservedInvestment,
           uiDisplayedMaxInvestment: uiBounds.maxInvestment,
           fullAmountCheckMaxInvestment: fullCheckBounds.maxInvestment,
           validationResult: checkRaw.result,
@@ -2894,12 +2926,14 @@ async function run() {
           availableInvestment: freeNum,
           maximumInvestment: cloneBatch.maximumInvestment,
           minimumInvestment: cloneBatch.minimumInvestment,
-          pairLimit,
+          pairLimit: effectivePairLimit,
+          pairLimitSource,
           leverage,
           minimumLeverage: MIN_FUTURES_GRID_LEVERAGE,
           quoteToUsdtRate,
           decimals: investmentPrecision,
           bufferBps: INVESTMENT_SAFETY_BUFFER_BPS,
+          leverageReductionActivated,
         });
         if (
           precisionPlan.action !== "create_batch" ||
