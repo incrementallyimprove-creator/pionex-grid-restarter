@@ -302,6 +302,18 @@ assert.match(restarterSource, /field: "extraMargin"/,
   "persisted clone verification must confirm the requested no-extra-margin setting");
 assert.match(restarterSource, /extraMargin: false/,
   "every clone must be submitted and verified with extra margin disabled");
+assert.match(restarterSource, /bal\?\.result !== true/,
+  "capital must only be read from an explicitly successful Pionex balance response");
+assert.match(restarterSource, /bal\?\.data\?\.botAccount\?\.detail/,
+  "capital must come from the documented Bot/Spot account only");
+assert.doesNotMatch(restarterSource, /bal\?\.data\?\.traderAccount|bal\?\.data\?\.mainAccount|bal\?\.data\?\.accounts/,
+  "manual Futures and undocumented account aliases must never be treated as bot spendable capital");
+assert.match(restarterSource, /tick\?\.result !== true/,
+  "grid recentering must require an explicitly successful live ticker response");
+assert.match(restarterSource, /info\?\.result !== true/,
+  "market metadata must require an explicitly successful public API response");
+assert.match(restarterSource, /response\?\.result !== true/,
+  "order detail verification must require an explicitly successful Pionex response");
 assert.match(restarterSource, /investmentFrom: "USER"/,
   "every clone must verify user-funded investment provenance");
 assert.match(restarterSource, /finalOrderVisibility/,
