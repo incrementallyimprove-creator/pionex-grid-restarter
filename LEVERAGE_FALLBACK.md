@@ -25,6 +25,12 @@ aliases, total balances, and non-spot categories are not spendable inputs.
 Every balance, ticker, symbol, order-detail and create response must have an
 explicit result:true; create additionally requires a bot order ID.
 
+The Bot API schema distinguishes the Futures Grid create field extraMargin
+(string amount) from the checkParams flag extra_margin (boolean). The create
+request explicitly sends extraMargin="0" and investmentFrom="USER"; persisted
+verification checks the returned amount is exactly zero and funding provenance
+is USER. Do not substitute the checkParams boolean field into the create body.
+
 Pionex also documents actual-investment tiers: when the account runs more than
 20 bots, each bot's actual investment must be more than 50 USDT; when it runs
 more than 50 bots, each bot's actual investment must be more than 200 USDT.
