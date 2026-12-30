@@ -316,6 +316,10 @@ assert.match(clonePlannerSource, /bufferBps/,
   "the 10% buffer must be a parameterized exact-decimal planner rule");
 assert.match(githubRunSafetySource, /https:\/\/api\.github\.com/,
   "the cross-run guard must use GitHub's API, not an arbitrary host");
+assert.match(githubRunSafetySource, /per_page",\s*"100"/,
+  "the cross-run guard must inspect up to 100 recent runs");
+assert.match(githubRunSafetySource, /malformed workflow run/,
+  "the cross-run guard must fail closed on malformed history entries");
 assert.match(githubRunSafetySource, /method:\s*"GET"/,
   "the cross-run guard must be read-only");
 assert.doesNotMatch(githubRunSafetySource, /method:\s*"(?:POST|PATCH|PUT|DELETE)"/,
