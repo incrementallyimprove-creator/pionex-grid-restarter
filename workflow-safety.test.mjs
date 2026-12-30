@@ -372,5 +372,17 @@ assert.match(testsWorkflow, /clone-batch-planner\.test\.mjs/,
   "the tests-only workflow must run clone-batch planner regression tests");
 assert.match(testsWorkflow, /github-run-safety\.test\.mjs/,
   "the tests-only workflow must run cross-run guard regression tests");
+assert.match(accountWorkflow, /RESTARTER_OUTCOME: \\$\\{\\{ steps\\.restarter\\.outcome \\}\\}/,
+  "the public summary must use the actual restarter step outcome before classifying a batch");
+assert.match(accountWorkflow, /RESTARTER_OUTCOME.*success/,
+  "a failed restarter must be reported as potentially partial or ambiguous");
+assert.match(accountWorkflow, /batch state may be partial or ambiguous/,
+  "non-zero restarter exits must never be reported as a successful complete batch");
+assert.doesNotMatch(accountWorkflow, /created\\.\\*bot|createResult\\.\\*true/,
+  "createdBotCount and nested create acknowledgements must not be used as proof of full-batch success");
+assert.doesNotMatch(accountWorkflow, /grep -E '"message":' run-result\\.txt/,
+  "raw exchange message lines must not be emitted to public Actions logs");
+assert.match(accountWorkflow, /BOT CREATED \\\\?/,
+  "the summary must identify the top-level BOT CREATED terminal message rather than nested fields");
 console.log("workflow safety policy tests ok");
 
