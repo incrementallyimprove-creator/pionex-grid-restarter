@@ -1916,6 +1916,27 @@ function selfTest() {
   if (freeQuoteFromBalances(balanceWithoutFree, "USDT") !== 0) {
     throw new Error("self-test total balance must never be treated as free capital");
   }
+  const undocumentedMainAccountOnly = {
+    data: { mainAccount: { detail: { list: [{ coin: "USDT", free: "999" }] } } },
+  };
+  if (freeQuoteFromBalances(undocumentedMainAccountOnly, "USDT") !== 0) {
+    throw new Error("self-test must not spend an undocumented mainAccount balance");
+  }
+  const traderAccountOnly = {
+    data: { traderAccount: { detail: [{ balances: [{ coin: "USDT", free: "999" }] }] } },
+  };
+  if (freeQuoteFromBalances(traderAccountOnly, "USDT") !== 0) {
+    throw new Error("self-test must not spend manual Futures trader-account balance");
+  }
+  const conflictingAccountAliases = {
+    data: {
+      botAccount: { detail: [{ type: "spot", list: [{ coin: "USDT", free: "12.5" }] }] },
+      mainAccount: { detail: { list: [{ coin: "USDT", free: "999" }] } },
+    },
+  };
+  if (freeQuoteFromBalances(conflictingAccountAliases, "USDT") !== 12.5) {
+    throw new Error("self-test must use only the documented Bot/Spot account balance");
+  }
 
   console.log("self-test ok");
 }
@@ -1972,12 +1993,12 @@ const publicGet = (path, query = "") => pionex("GET", path, query, "", false);
 const signedPost = (path, bodyObj) => pionex("POST", path, "", JSON.stringify(bodyObj), true);
 function freeQuoteFromBalances(bal, quote) {
   let free = 0;
+  // Futures Grid robots draw from Pionex's Bot/Spot (Primary) account.
+  // Do not substitute mainAccount aliases or traderAccount (manual Futures):
+  // those are not the documented spendable source for bot creation.
   const roots = [
     bal?.data?.botAccount?.detail,
     bal?.botAccount?.detail,
-    bal?.data?.mainAccount?.detail,
-    bal?.mainAccount?.detail,
-    bal?.data?.accounts,
   ];
   for (const root of roots) {
     if (!root) continue;
