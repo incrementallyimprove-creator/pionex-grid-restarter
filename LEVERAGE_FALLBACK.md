@@ -1,89 +1,116 @@
-# Futures-grid maximum-investment leverage fallback
+# Futures Grid clone batching and leverage fallback
 
-The restarter normally copies the leverage from the last profitable finished
-futures-grid bot and starts with the full available free quote balance, floored
-to the candidate investment precision.
+The restarter preserves the last profitable finished Futures Grid bot's strategy
+settings, recenters its range once on the live ticker, and plans a complete
+same-parameter clone batch before submitting the first create request.
 
-## Use the exact Pionex UI investment maximum
+## Pionex-documented pair and account limits
 
-Before creating a replacement, the restarter makes a separate request to Pionex
-`POST /api/v1/bot/orders/futuresGrid/checkParams` using the exact intended
-symbol, price range, grid type, row count, trend, leverage, and margin mode.
-For the range probe it explicitly sends:
+The Pionex [Futures Grid Bot FAQ](https://www.pionex.com/blog/futures-grid-bot-faq/)
+states that there is no pair-count limit for:
 
-- `quote_investment: "0"`
-- `extra_margin: false`
+- BTC/USDT
+- ETH/USDT
+- BNB/USDT
+- ETH/BTC
 
-Pionex responds to the zero-investment request with the validation message
-`less than min investment` and partial data containing the same
-`min_investment` / `max_investment` range shown by the UI. The restarter uses
-only `max_investment` from this UI range response as the user-visible maximum
-allowed investment. It does **not** substitute `estimate_investment`, account
-equity, a generic instrument limit, an estimate, or an auto-split amount.
+It states a maximum of **five running Futures Grid bots per pair** for other
+coin pairs. The same FAQ states investment tiers: when the account runs more
+than 20 bots, each bot's actual investment must be more than 50 USDT; when it
+runs more than 50 bots, each bot's actual investment must be more than 200
+USDT. These are investment thresholds, not universal account-wide bot-count
+ceilings.
 
-With `extra_margin=false`, Pionex defines the UI maximum as **trading capital**.
-The range probe retains the same manual-investment settings as the eventual
-create request (including coin-margined `invest_coin`, `investment_from`, and
-`cate_type` fields). If the expected UI range response or either bound is
-missing, the restarter fails closed and does not create a bot.
+The pair mapping is centralized in `clone-batch-planner.mjs` and covered by
+`clone-batch-planner.test.mjs`. It is based on the published FAQ, not a
+guessed or arbitrary limit. Re-check the FAQ before changing this mapping if
+Pionex updates its rules. The exchange may still reject a create earlier; any
+such rejection stops the batch and is never retried automatically.
 
-## Automatic leverage reduction and the 1x safety cap
+## Batch planning and leverage selection
 
-The amount compared with the UI maximum is the entire balance-floored quote
-investment. If it exceeds the displayed `max_investment`, the restarter
-reduces leverage by exactly one integer level, then repeats the zero-investment
-UI range probe using the new leverage. It never reduces leverage below 1x.
+Before any create POST, the restarter obtains the exact Pionex UI
+`max_investment` and `min_investment` using
+`futuresGrid/checkParams` with `quote_investment: "0"` and
+`extra_margin: false`, preserving the selected pair, grid range, grid type,
+row count, trend, leverage and margin mode.
 
-If the full investment still exceeds the verified UI maximum at **1x**, the
-restarter does not skip solely because of the excess. It caps the one intended
-bot's investment at **90% of the exact exchange-returned `max_investment`**:
+The batch planner uses exact decimal/BigInt arithmetic:
 
-`buffered_cap = floor(max_investment × 0.90, accepted_quote_investment_precision)`
+1. It determines the number of clones needed to allocate the available free
+   quote balance without exceeding the per-bot exchange maximum.
+2. If the pair has a finite five-bot ceiling and the balance would require more
+   than five clones at the template leverage, leverage is reduced one integer
+   level at a time. The complete batch is replanned at each level.
+3. No bot is created until the final clone count, per-clone investment and
+   common leverage have been validated. Every clone therefore receives the
+   same strategy parameters and leverage.
+4. For pairs without a fixed pair-count ceiling, the planner creates as many
+   clones as the per-bot maximum and Pionex's >20/>50 actual-investment tiers
+   permit. If the quote-to-USDT conversion cannot be verified for a non-USDT
+   quote, it conservatively stays within 20 clones rather than guessing.
+5. The 10% exchange buffer is applied **only** when a finite pair-count ceiling
+   has been reached and leverage is already 1x. Each clone is then capped at
+   90% of the exact exchange-returned maximum, floored to accepted spending
+   precision. Any remainder stays idle.
 
-The 10% buffer is floored, never rounded upward. The comparison and cap
-calculation use exact decimal/BigInt arithmetic rather than binary floating
-point. The precision is the current exchange-accepted spending precision (up
-to the restarter's existing eight-decimal candidate precision).
+The planner does not use a hardcoded total clone cap for the four pairs for
+which Pionex publishes no pair-count ceiling. The account-level 20/50
+investment thresholds still apply.
 
-The same cap applies if the subsequent full-amount `checkParams` response
-contains a stricter `max_investment` than the zero-investment UI range. After
-any cap adjustment, the restarter repeats both the UI range probe and the
-mandatory full-amount validation using the reduced amount. It allows only a
-small bounded number of cap adjustments; a non-converging or malformed
-exchange response fails closed.
+## Running-bot and create safety
 
-The exchange's `min_investment` remains mandatory. If the buffered 1x amount
-is below the minimum, rounds to zero, or cannot be represented safely at the
-accepted spending precision, creation is skipped. Other strategy validation
-errors remain fail-closed.
+- The existing global restart-only guard remains: if any Futures Grid bot is
+  already running when the workflow starts, no new bot is created.
+- The only exception is inside the single workflow run that starts with no
+  running Futures Grid bots. That run may create the complete planned batch.
+- Before every clone create, the running-order list is rechecked. Only IDs
+  already created by this batch are permitted; an unexpected running bot or
+  incomplete order list stops further creates.
+- Every clone is verified from persisted order detail for grid range, row
+  count, grid type, trend, leverage, quote investment, margin provenance when
+  applicable, and both TP/SL values and types. A verification failure stops
+  the remaining batch.
+- A create POST is non-idempotent. A transient, timeout, malformed, or
+  otherwise ambiguous acknowledgement stops the batch immediately. No create
+  retry is attempted.
+- A read-only GitHub Actions history guard blocks new creation for 10 minutes
+  after a failed LIVE workflow run, allowing order-list reconciliation. It
+  requires only the workflow token's `actions:read` permission. If the GitHub
+  history request fails, creation is skipped. This cooldown is shared across
+  the three account jobs and is intentionally conservative.
+- The reusable account job has a 30-minute timeout to allow a large sequential
+  batch to complete. The external cron schedule and live workflow dispatch
+  model are unchanged.
 
-**Only the capped amount is submitted.** The balance left above that amount
-remains idle in the account. The workflow does not create a second bot, split
-the remainder, or retry later to consume the excluded funds. It also does not
-change the price range, grid type, row count, trend, take-profit, or stop-loss
-settings to bypass the capital ceiling.
+## Why leverage is not edited on live clones
+
+The restarter remains restart-only and does not modify existing running bots.
+Pionex's documented Futures Grid `adjustParams` operation does not expose a
+leverage-change field. Therefore leverage is selected once, before the first
+clone is created, and applied uniformly to the entire batch. The implementation
+must never pretend it can lower the leverage of already-running clones.
 
 ## Quote-investment precision
 
-The futures symbol's `quotePrecision` and `quoteStep` metadata govern accepted
-grid prices; they do not define the bot endpoint's `quote_investment` spending
-precision. The restarter initially floors the available balance to an
-eight-decimal candidate, then reads the explicit `max N decimal places`
-response from `futuresGrid/checkParams` as a separate validation constraint.
+The futures symbol's `quotePrecision` and `quoteStep` metadata govern grid
+prices; they do not define the bot endpoint's `quote_investment` spending
+precision. The restarter initially floors candidate amounts to its existing
+eight-decimal precision, then reads the explicit `max N decimal places`
+response from `futuresGrid/checkParams`.
 
-For ordinary quote-funded paths, it re-rounds down to the accepted spending
-precision and rechecks. This precision retry retains the current investment
-budget, including any 1x safety cap; it must never restore the excluded balance.
-For coin-margined quotes only, there is a narrow exception: when the *only*
-`checkParams` rejection is `quote_investment not match spending precision`,
-and the original balance-floored candidate is within the exchange-returned
-`min_investment` / `max_investment` and does not exceed the actual available
-balance, it submits that original amount to the create endpoint. This tests the
-same amount the UI permits without inflating the balance. The create response
-is recorded as the final authority; if create rejects it, the restarter reports
-that exact error and does not claim success.
+Precision retries retain the planned per-clone investment budget and must
+never restore the full free balance. Coin-margined precision-only create
+fallback remains narrow: it is allowed only when the only rejection is
+`quote_investment not match spending precision`, and the original per-clone
+amount remains within the exchange-returned min/max and the planned batch
+budget. Any precision adjustment that invalidates the batch plan must fail
+closed.
 
-All other validation failures remain fail-closed. The precision fallback cannot
-bypass the verified UI maximum, exceed the capped investment budget, overspend
-the balance, or bypass a separate grid-price, leverage, range, or strategy
-validation error.
+## Verification boundary
+
+The planner and workflow behavior are tested offline. No live Pionex API
+request, create, leverage adjustment, cancellation, or bot modification is
+permitted for code verification. CI success proves only the code and workflow
+tests passed; it does not prove that Pionex will accept a live batch or that
+the exchange's published limits have not changed.
