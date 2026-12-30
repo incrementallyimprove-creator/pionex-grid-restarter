@@ -289,8 +289,10 @@ assert.match(restarterSource, /finishedVerifiedIds/,
   "a clone that finishes during the batch must be reconciled using its verified order-detail status");
 assert.match(restarterSource, /finalOrderVisibility/,
   "success must require final reconciliation of every created clone");
-assert.match(restarterSource, /maxPages: 100/,
-  "intra-batch and final running-order checks must paginate beyond the first page");
+assert.equal((restarterSource.match(/maxPages: 100/g) || []).length, 1,
+  "only the final full-account reconciliation should paginate beyond the first page");
+assert.match(restarterSource, /runningPageOrderVerified/,
+  "intra-batch checks must validate the newest running-order page without scanning all history");
 assert.doesNotMatch(restarterSource, /(?:signedPost|signedGet)\s*\([^)]*adjustParams/i,
   "the restarter must not attempt to modify leverage on running bots");
 assert.match(clonePlannerSource, /BTC\/USDT[\s\S]*ETH\/USDT[\s\S]*BNB\/USDT[\s\S]*ETH\/BTC/,
@@ -307,7 +309,7 @@ assert.match(accountWorkflow, /actions:\s*read/,
   "the reusable live runner must receive only read access to workflow history");
 assert.match(accountWorkflow, /GITHUB_TOKEN:\s*\$\{\{\s*github\.token\s*\}\}/,
   "the live restarter must receive the scoped workflow-history token");
-assert.match(accountWorkflow, /timeout-minutes:\s*30/,
+assert.match(accountWorkflow, /timeout-minutes:\s*180/,
   "the account runner must allow a full multi-clone batch to finish");
 assert.match(accountWorkflow, /PARTIAL BOT BATCH CREATED/,
   "the public job summary must distinguish a partial batch from full success");
