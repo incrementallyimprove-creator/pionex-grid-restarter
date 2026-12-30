@@ -58,6 +58,12 @@ export async function inspectRecentLiveRunFailures({
   if (!Array.isArray(payload?.workflow_runs)) {
     throw new Error("GitHub live-run history response did not contain workflow_runs");
   }
+  if (payload.workflow_runs.some((run) =>
+    !run || typeof run !== "object" || run.id == null ||
+    typeof run.event !== "string" || typeof run.status !== "string"
+  )) {
+    throw new Error("GitHub live-run history response contained a malformed workflow run");
+  }
 
   const recentFailures = payload.workflow_runs
     .filter((run) =>
