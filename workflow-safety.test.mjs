@@ -314,6 +314,8 @@ assert.match(restarterSource, /info\?\.result !== true/,
   "market metadata must require an explicitly successful public API response");
 assert.match(restarterSource, /response\?\.result !== true/,
   "order detail verification must require an explicitly successful Pionex response");
+assert.match(restarterSource, /raw\?\.result === true && Boolean\(order\.buOrderId\)/,
+  "a create acknowledgement must contain result:true and a bot order ID");
 assert.match(restarterSource, /investmentFrom: "USER"/,
   "every clone must verify user-funded investment provenance");
 assert.match(restarterSource, /finalOrderVisibility/,
