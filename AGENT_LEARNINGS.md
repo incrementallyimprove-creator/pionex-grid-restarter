@@ -227,7 +227,10 @@ manually dispatch it for verification.
 See [WORKFLOW_ACCOUNTS.md](./WORKFLOW_ACCOUNTS.md) for all three exact secret
 names and owner setup steps.
 
-## 12. One-times leverage investment safety cap (2026-12-29)
+## 12. One-times leverage investment safety cap (2026-12-29; historical)
+
+> This records the former single-bot behavior. It is superseded by section 13 for multi-clone deployment.
+
 
 The restarter still uses the zero-investment
 `futuresGrid/checkParams` response with `extra_margin=false` to obtain the
@@ -258,7 +261,60 @@ and large amounts. CI verification is the tests-only workflow; do not dispatch
 the live workflow to test this behavior. No live Pionex behavior is inferred
 from offline tests.
 
-## 13. Updating this document
+## 13. Multi-clone Futures Grid deployment (2026-12-30)
+
+The Pionex Futures Grid FAQ documents no pair-count ceiling for BTC/USDT,
+ETH/USDT, BNB/USDT and ETH/BTC, and a five-running-bot ceiling for other coin
+pairs. It also documents actual-investment thresholds: more than 50 USDT per
+bot when running more than 20 bots, and more than 200 USDT per bot when
+running more than 50 bots. Source:
+https://www.pionex.com/blog/futures-grid-bot-faq/. The earlier assumption that
+Pionex published no pair limits was incorrect; the FAQ is the basis for the
+mapping in `clone-batch-planner.mjs`.
+
+The restarter plans a complete same-parameter batch before the first
+non-idempotent create. For finite pair limits, leverage is stepped down one
+integer level at a time only after the required clone count reaches the pair
+ceiling. If the ceiling is still exceeded at 1x, each clone is capped at 90%
+of the exchange-returned maximum. This 10% buffer is not used before the pair
+ceiling is reached and is not used for pairs without a fixed pair-count
+ceiling.
+
+For no-limit pairs, clone count is derived from the per-clone exchange maximum
+and the published >20/>50 actual-investment tiers. A non-USDT quote must have
+a verified quote-to-USDT rate before exceeding 20 clones; otherwise the
+planner conservatively stays within 20. The global restart-only guard remains:
+the workflow starts a batch only when no Futures Grid bot is running, permits
+additional creates only inside that same run, and stops if an unexpected
+running bot appears.
+
+Pionex does not document leverage modification through the Futures Grid
+`adjustParams` operation. The batch therefore selects one final leverage
+before creating any clone; it never claims to lower leverage on already
+running bots. Each accepted clone is verified for persisted grid settings,
+leverage, investment, margin provenance when applicable, and TP/SL values
+and types. Before reporting success, every created ID must either be visible
+in the paginated running-order list or have a verified `finished` status from
+its per-order detail response. Running-list pagination is capped at 100 pages;
+an incomplete list or missing ID fails closed.
+
+A read-only GitHub Actions history check adds a 10-minute cooldown after a
+failed LIVE workflow run to reduce the risk of a second create after an
+ambiguous response. It uses actions:read only, fails closed if history cannot
+be checked, and applies across all three account jobs. This is a conservative
+cooldown, not a durable idempotency latch; the residual risk remains that an
+exchange-accepted order could stay invisible longer than the cooldown. A
+persistent intent latch or exchange idempotency key would be needed to close
+that residual window completely without a time-based assumption.
+
+Regression tests were added in `clone-batch-planner.test.mjs` and
+`github-run-safety.test.mjs`, and workflow policy assertions were added to
+`workflow-safety.test.mjs`. The tests-only workflow is the verification path.
+No live Pionex request or bot mutation is performed during testing. The PR's
+latest CI result must be inspected before describing the feature as deployed
+or live-verified.
+
+## 14. Updating this document
 
 Add a learning only when supported by current code, a reproducible test, a
 workflow run, or a clearly identified user-provided incident record. Include:

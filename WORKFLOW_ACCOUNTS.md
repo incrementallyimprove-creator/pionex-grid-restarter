@@ -71,3 +71,19 @@ checks do not use Pionex credentials. The live workflow is
 entry point for the existing external dispatcher; never manually dispatch it
 for testing. A successful local or tests-only run verifies code and workflow
 policy, not Pionex credential validity or live bot creation.
+
+
+## Read-only workflow-history safety check
+
+The live reusable account runner grants the workflow token only
+`contents: read` and `actions: read`. The restarter receives
+`github.token` solely to inspect recent completed runs of the canonical
+`main.yml` LIVE workflow. A failed LIVE run blocks new creation for 10
+minutes so an ambiguous create outcome can be reconciled before another batch
+is attempted. If GitHub history cannot be read, the restarter skips creation.
+
+This cooldown is shared across the three account jobs: a failed run for one
+account temporarily blocks new creation for the other accounts too. It is
+read-only and does not grant permission to dispatch, cancel, or modify
+workflows. The account job timeout is 30 minutes to allow a sequential
+multi-clone batch to finish. The external cron schedule is unchanged.

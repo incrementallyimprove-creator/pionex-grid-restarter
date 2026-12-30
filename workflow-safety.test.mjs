@@ -13,6 +13,8 @@ const accountWorkflow = workflowText.get("_pionex-account.yml");
 assert.ok(live, "the canonical live workflow must exist");
 assert.match(live, /^permissions:\s*\n\s+contents:\s+read\b/m,
   "live workflow GITHUB_TOKEN permissions must be explicitly read-only");
+assert.match(live, /actions:\s*read/,
+  "the live workflow must grant only read access to previous-run history");
 assert.match(live, /concurrency:[\s\S]*?cancel-in-progress:\s*false/,
   "the live trading workflow must never cancel an active create/verify sequence");
 assert.match(live, /persist-credentials:\s*false/,
@@ -118,6 +120,10 @@ assert.match(testsWorkflow, /node pionex-account-config\.test\.mjs/,
   "the tests-only workflow must run account credential configuration tests");
 assert.match(testsWorkflow, /node --check investment-cap\.mjs/,
   "the tests-only workflow must syntax-check the investment cap helper");
+assert.match(testsWorkflow, /node --check clone-batch-planner\.mjs/,
+  "the tests-only workflow must syntax-check the clone-batch planner");
+assert.match(testsWorkflow, /node --check github-run-safety\.mjs/,
+  "the tests-only workflow must syntax-check the cross-run safety helper");
 assert.match(testsWorkflow, /node investment-cap\.test\.mjs/,
   "the tests-only workflow must run investment cap regression tests");
 assert.match(live, /node investment-cap\.test\.mjs/,
@@ -148,6 +154,8 @@ for (const removed of [
 for (const [name, content] of workflowText) {
   assert.doesNotMatch(content, /contents:\s*write/i,
     `workflow ${name} must not grant repository write permission`);
+  assert.doesNotMatch(content, /actions:\s*write/i,
+    `workflow ${name} must not grant Actions write permission`);
   assert.doesNotMatch(content, /\bgit\s+push\b/i,
     `workflow ${name} must not push code directly to a branch`);
 }
@@ -261,5 +269,51 @@ assert.match(accountConfigSource, /PIONEX_PEER_/,
   "credential preflight must inspect peer enable flags and keys");
 assert.match(live, /PIONEX_ACCOUNT_3_ENABLED/,
   "the third account enable secret must be passed into the live workflow");
+const clonePlannerSource = readFileSync("clone-batch-planner.mjs", "utf8");
+const githubRunSafetySource = readFileSync("github-run-safety.mjs", "utf8");
+assert.match(restarterSource, /futuresGridPairBotLimit/,
+  "the restarter must derive the Pionex pair-specific clone ceiling");
+assert.match(restarterSource, /planFuturesGridCloneBatch/,
+  "the restarter must plan the complete clone batch before create");
+assert.match(restarterSource, /for \(let cloneIndex = 0; cloneIndex < cloneBatch\.cloneCount/,
+  "all planned clones must be submitted in the same workflow run");
+assert.match(restarterSource, /unexpectedRunning/,
+  "the batch must stop if an unexpected running bot appears mid-run");
+assert.match(restarterSource, /inspectRecentLiveRunFailures/,
+  "a recent failed live run must trigger a cross-run reconciliation cooldown");
+assert.match(restarterSource, /PARTIAL BOT BATCH CREATED/,
+  "partial batch creation must be reported distinctly");
+assert.match(restarterSource, /createdBotIds/,
+  "the batch must track accepted create IDs to avoid treating its own clones as external bots");
+assert.match(restarterSource, /finishedVerifiedIds/,
+  "a clone that finishes during the batch must be reconciled using its verified order-detail status");
+assert.match(restarterSource, /finalOrderVisibility/,
+  "success must require final reconciliation of every created clone");
+assert.match(restarterSource, /maxPages: 100/,
+  "intra-batch and final running-order checks must paginate beyond the first page");
+assert.doesNotMatch(restarterSource, /(?:signedPost|signedGet)\s*\([^)]*adjustParams/i,
+  "the restarter must not attempt to modify leverage on running bots");
+assert.match(clonePlannerSource, /BTC\/USDT[\s\S]*ETH\/USDT[\s\S]*BNB\/USDT[\s\S]*ETH\/BTC/,
+  "the planner must encode Pionex's documented no-pair-limit markets");
+assert.match(clonePlannerSource, /bufferBps/,
+  "the 10% buffer must be a parameterized exact-decimal planner rule");
+assert.match(githubRunSafetySource, /https:\/\/api\.github\.com/,
+  "the cross-run guard must use GitHub's API, not an arbitrary host");
+assert.match(githubRunSafetySource, /method:\s*"GET"/,
+  "the cross-run guard must be read-only");
+assert.doesNotMatch(githubRunSafetySource, /method:\s*"(?:POST|PATCH|PUT|DELETE)"/,
+  "the cross-run guard must never mutate GitHub state");
+assert.match(accountWorkflow, /actions:\s*read/,
+  "the reusable live runner must receive only read access to workflow history");
+assert.match(accountWorkflow, /GITHUB_TOKEN:\s*\$\{\{\s*github\.token\s*\}\}/,
+  "the live restarter must receive the scoped workflow-history token");
+assert.match(accountWorkflow, /timeout-minutes:\s*30/,
+  "the account runner must allow a full multi-clone batch to finish");
+assert.match(accountWorkflow, /PARTIAL BOT BATCH CREATED/,
+  "the public job summary must distinguish a partial batch from full success");
+assert.match(testsWorkflow, /clone-batch-planner\.test\.mjs/,
+  "the tests-only workflow must run clone-batch planner regression tests");
+assert.match(testsWorkflow, /github-run-safety\.test\.mjs/,
+  "the tests-only workflow must run cross-run guard regression tests");
 console.log("workflow safety policy tests ok");
 

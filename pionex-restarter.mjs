@@ -2,6 +2,8 @@ import { BOT_ORDER_STATUS, fetchBotOrders } from "./pionex-bot-orders.mjs";
 import { pionexFetch } from "./pionex-account-enabled.mjs";
 import { decideProfitability, evaluateSettlement } from "./settlement-accounting.mjs";
 import { resolveInvestmentLimit } from "./investment-cap.mjs";
+import { futuresGridPairBotLimit, planFuturesGridCloneBatch } from "./clone-batch-planner.mjs";
+import { inspectRecentLiveRunFailures } from "./github-run-safety.mjs";
 
 // Pionex futures-grid restarter — GitHub Actions / Node 22
 //
@@ -14,18 +16,20 @@ import { resolveInvestmentLimit } from "./investment-cap.mjs";
 //          with invested capital; reconciled net PnL is fallback evidence only.
 //      Stop-loss / liquidation are hard vetoes. Grid Profit and realized-only
 //      fields alone are insufficient for non-TP closes.
-//   3) full free quote balance subject to the verified exchange maximum
-//      and the buffered 1x cap when that maximum is exceeded.
-//   4) recenter on live price, copying the template's grid type:
+//   3) split available capital into same-parameter clones when the pair allows
+//      multiple running Futures Grid bots. Plan the entire batch before creating
+//      any bot so every clone uses one common leverage and strategy configuration.
+//   4) only after a finite pair clone limit is reached, step leverage down for
+//      the whole planned batch; at 1x, use the 90%-of-exchange-maximum buffer.
+//      Pairs without a published pair-count ceiling use Pionex's investment tiers.
+//   5) recenter on live price, copying the template's grid type:
 //        geometric → preserve top/bottom ratio (same % per grid)
 //        arithmetic → preserve absolute width, UI-symmetric
-//   5) copy the template's grid geometry / TP / SL / trend unchanged.
-//      Preserve its leverage unless full available capital exceeds the
-//      Pionex UI-displayed max_investment from a quote_investment=0,
-//      extra_margin=false range probe; step leverage down one level and repeat.
-//      At 1x only, if capital still exceeds the verified maximum, cap this one
-//      bot's investment at 90% of that maximum (floored to accepted precision).
-//      Leave the rest idle; never split it into another bot or reinvest it.
+//   6) copy the template's grid geometry / TP / SL / trend unchanged.
+//      Preserve template leverage while the planned clone count remains below
+//      the pair ceiling. If the ceiling is reached, reduce leverage before the
+//      first create so all clones share the same leverage. Never modify a running
+//      bot's leverage; the public adjustParams API does not expose that setting.
 const FALLBACK_TP = "0.0015"; // +0.15% in Pionex ratio format
 const FALLBACK_SL = "-0.51"; // -51% in Pionex ratio format
 const MIN_GAP_MS = 220;
@@ -229,6 +233,18 @@ function toNum(v) {
   if (v == null || v === "") return null;
   const n = parseFloat(v);
   return Number.isFinite(n) ? n : null;
+}
+
+/** Multiply a plain positive decimal string by an integer without float drift. */
+function multiplyDecimalStringByInteger(value, multiplier, minimumDecimals = 0) {
+  const match = String(value ?? "").trim().match(/^(\d+)(?:\.(\d+))?$/);
+  if (!match || !Number.isSafeInteger(multiplier) || multiplier < 0) return null;
+  const fraction = match[2] || "";
+  const decimals = Math.max(minimumDecimals, fraction.length);
+  const units = BigInt(match[1] + fraction.padEnd(decimals, "0")) * BigInt(multiplier);
+  const scale = 10n ** BigInt(decimals);
+  if (decimals === 0) return String(units);
+  return `${units / scale}.${(units % scale).toString().padStart(decimals, "0")}`;
 }
 
 /**
@@ -2064,6 +2080,52 @@ function verifyPersistedStopConfiguration(actual, expected) {
       passed: stopValueMatches(actual?.lossStopLimitPrice, expected.lossStopLimitPrice),
     });
   }
+  const optionalStringChecks = [
+    ["gridType", expected.gridType, actual?.gridType ?? actual?.grid_type],
+    ["trend", expected.trend, actual?.trend],
+    ["investmentFrom", expected.investmentFrom, actual?.investmentFrom ?? actual?.investment_from],
+    ["investCoin", expected.investCoin, actual?.investCoin ?? actual?.invest_coin],
+    ["cateType", expected.cateType, actual?.cateType ?? actual?.cate_type],
+  ];
+  for (const [field, expectedValue, actualValue] of optionalStringChecks) {
+    if (expectedValue == null) continue;
+    checks.push({
+      field,
+      expected: expectedValue,
+      actual: actualValue ?? null,
+      passed: String(actualValue ?? "").toUpperCase() === String(expectedValue).toUpperCase(),
+    });
+  }
+  const optionalNumericChecks = [
+    ["top", expected.top, actual?.top],
+    ["bottom", expected.bottom, actual?.bottom],
+    ["quoteInvestment", expected.quoteInvestment, actual?.quoteInvestment ?? actual?.quote_investment],
+  ];
+  for (const [field, expectedValue, actualValue] of optionalNumericChecks) {
+    if (expectedValue == null) continue;
+    checks.push({
+      field,
+      expected: expectedValue,
+      actual: actualValue ?? null,
+      passed: stopValueMatches(actualValue, expectedValue),
+    });
+  }
+  if (expected.row != null) {
+    checks.push({
+      field: "row",
+      expected: expected.row,
+      actual: actual?.row ?? null,
+      passed: Number(actual?.row) === Number(expected.row),
+    });
+  }
+  if (expected.leverage != null) {
+    checks.push({
+      field: "leverage",
+      expected: expected.leverage,
+      actual: actual?.leverage ?? null,
+      passed: Number(actual?.leverage) === Number(expected.leverage),
+    });
+  }
   return {
     verified: checks.every((check) => check.passed),
     status: actual?.status ?? null,
@@ -2154,6 +2216,30 @@ function exchangeReason(...responses) {
 }
 
 async function run() {
+  if (process.env.GITHUB_ACTIONS === "true") {
+    let liveRunSafety;
+    try {
+      liveRunSafety = await inspectRecentLiveRunFailures({
+        repository: process.env.GITHUB_REPOSITORY,
+        token: process.env.GITHUB_TOKEN,
+        currentRunId: process.env.GITHUB_RUN_ID,
+      });
+    } catch (error) {
+      return {
+        message: "GitHub live-run history safety check failed — skip create",
+        safetyCheckError: error?.message || String(error),
+      };
+    }
+    if (liveRunSafety.blocked) {
+      return {
+        message: "Recent failed live workflow run is inside the reconciliation cooldown — skip create",
+        previousConclusion: liveRunSafety.previousConclusion,
+        ageMs: liveRunSafety.ageMs ?? null,
+        cooldownMs: liveRunSafety.cooldownMs ?? null,
+      };
+    }
+  }
+
   const runningResult = await fetchBotOrders(BOT_ORDER_STATUS.RUNNING, pionex);
   const runningAll = runningResult.orders;
   console.log("BOT_ORDERS status=running pages=" + runningResult.pages + " futures_grid=" + runningAll.length + " hasMore=" + runningResult.hasMore);
@@ -2414,12 +2500,24 @@ async function run() {
   let lastUiRangeBody = null;
   let precisionOnlyCreateFallback = null;
   let requestedInvestment = toNum(investment);
+  const pairLimit = futuresGridPairBotLimit(base, quote);
+  let quoteToUsdtRate = quote === "USDT" ? "1" : null;
+  if (pairLimit === null && quote !== "USDT") {
+    const quoteUsd = await resolveCurrentPrice(quote, "USDT");
+    if (quoteUsd.price > 0) quoteToUsdtRate = String(quoteUsd.price);
+  }
+  let cloneBatch = null;
+  let stricterFullCheckMax = null;
+  let clonePlanAdjustments = 0;
   const leverageFallback = {
     applied: false,
     templateLeverage: leverage,
     selectedLeverage: leverage,
     availableCapital: freeNum,
     requestedInvestment: investment,
+    pairLimit,
+    quoteToUsdtRateAvailable: quoteToUsdtRate != null,
+    cloneBatch: null,
     maxInvestment: null,
     uiDisplayedMinInvestment: null,
     uiDisplayedMaxInvestment: null,
@@ -2437,48 +2535,41 @@ async function run() {
     },
   };
 
-  const applyOneXInvestmentCap = (decision, source) => {
-    const capState = leverageFallback.investmentCap;
-    if (capState.adjustmentCount >= MAX_ONE_X_CAP_ADJUSTMENTS) {
-      return { applied: false, reason: "one-times cap did not converge within the adjustment limit" };
-    }
-    const cappedInvestment = roundInvestment(
-      decision.investment,
-      quote,
-      investmentPrecision,
-    );
-    const cappedNumber = toNum(cappedInvestment);
-    const previousNumber = toNum(investment);
-    if (
-      cappedNumber == null || previousNumber == null ||
-      cappedNumber <= 0 || cappedNumber >= previousNumber
-    ) {
-      return { applied: false, reason: "buffered cap did not produce a lower positive investment" };
-    }
-
-    const event = {
-      source,
-      leverage,
-      previousInvestment: investment,
-      finalInvestment: cappedInvestment,
-      exchangeMaxInvestment: decision.maximumInvestment,
-      bufferedMaximumInvestment: decision.bufferedMaximumInvestment,
-      minimumInvestment: decision.minimumInvestment,
-      bufferBps: INVESTMENT_SAFETY_BUFFER_BPS,
-      availableCapital: freeNum,
-      idleCapitalEstimate: Math.max(0, freeNum - cappedNumber),
+  const recordCloneBatch = (plan, source) => {
+    cloneBatch = {
+      ...plan,
+      finalInvestmentPerClone: plan.investmentPerClone,
+      finalTotalInvestment: plan.totalInvestment,
     };
-    investment = cappedInvestment;
-    investmentBudget = cappedInvestment;
-    requestedInvestment = cappedNumber;
-    leverageFallback.requestedInvestment = cappedInvestment;
+    investment = plan.investmentPerClone;
+    investmentBudget = investment;
+    requestedInvestment = toNum(investment);
+    leverageFallback.requestedInvestment = investment;
     leverageFallback.selectedLeverage = leverage;
-    capState.applied = true;
-    capState.adjustmentCount += 1;
-    capState.finalInvestment = cappedInvestment;
-    capState.events.push(event);
-    console.log(JSON.stringify({ oneXInvestmentSafetyCap: event }));
-    return { applied: true, event };
+    leverageFallback.cloneBatch = cloneBatch;
+    leverageFallback.investmentCap.finalInvestment = investment;
+    if (plan.bufferApplied) {
+      const event = {
+        source,
+        leverage,
+        pairLimit,
+        cloneCount: plan.cloneCount,
+        previousInvestment: freeNum,
+        finalInvestment: investment,
+        exchangeMaxInvestment: plan.maximumInvestment,
+        bufferedMaximumInvestment: investment,
+        minimumInvestment: plan.minimumInvestment,
+        bufferBps: INVESTMENT_SAFETY_BUFFER_BPS,
+        availableCapital: freeNum,
+        totalInvestment: plan.totalInvestment,
+        idleCapitalEstimate: plan.unusedInvestment,
+      };
+      leverageFallback.investmentCap.applied = true;
+      leverageFallback.investmentCap.adjustmentCount += 1;
+      leverageFallback.investmentCap.events.push(event);
+      console.log(JSON.stringify({ oneXInvestmentSafetyCap: event }));
+    }
+    return requestedInvestment != null && requestedInvestment > 0;
   };
 
   if (requestedInvestment == null || requestedInvestment <= 0) {
@@ -2544,63 +2635,47 @@ async function run() {
     leverageFallback.uiDisplayedMaxInvestment = uiBounds.maxInvestment;
     leverageFallback.maxInvestment = uiBounds.maxInvestment;
 
-    const uiLimit = resolveInvestmentLimit({
-      requestedInvestment: investment,
-      maximumInvestment: uiBounds.maxInvestmentExact ?? uiBounds.maxInvestment,
+    const uiMaximum = uiBounds.maxInvestmentExact ?? uiBounds.maxInvestment;
+    const effectiveMaximum = stricterFullCheckMax != null &&
+      exceedsExchangeMaxInvestment(uiMaximum, stricterFullCheckMax)
+      ? stricterFullCheckMax
+      : uiMaximum;
+    const clonePlan = planFuturesGridCloneBatch({
+      availableInvestment: freeNum,
+      maximumInvestment: effectiveMaximum,
       minimumInvestment: uiBounds.minInvestmentExact ?? uiBounds.minInvestment,
+      pairLimit,
       leverage,
       minimumLeverage: MIN_FUTURES_GRID_LEVERAGE,
-      bufferBps: INVESTMENT_SAFETY_BUFFER_BPS,
+      quoteToUsdtRate,
       decimals: investmentPrecision,
+      bufferBps: INVESTMENT_SAFETY_BUFFER_BPS,
     });
-    if (uiLimit.action === "skip") {
+    if (clonePlan.action === "skip") {
       return {
-        message: "Pionex 1x buffered investment cap cannot satisfy exchange minimum — skip create",
+        message: "Pionex Futures Grid clone batch cannot satisfy exchange investment limits — skip create",
         pair: `${base}_${quote}`,
         availableCapital: freeNum,
-        investment,
-        maxInvestment: uiBounds.maxInvestment,
-        uiDisplayedMinInvestment: uiBounds.minInvestment,
-        uiDisplayedMaxInvestment: uiBounds.maxInvestment,
         leverage,
-        investmentLimitDecision: uiLimit,
+        clonePlan,
         leverageFallback,
         lastProfit: profit,
         uiRangeBody: lastUiRangeBody,
         uiRangeResult: uiRangeRaw,
       };
     }
-    if (uiLimit.action === "cap") {
-      const capResult = applyOneXInvestmentCap(uiLimit, "ui_displayed_max_investment_at_1x");
-      if (!capResult.applied) {
-        return {
-          message: "Pionex 1x buffered investment cap could not be applied safely — skip create",
-          pair: `${base}_${quote}`,
-          availableCapital: freeNum,
-          investment,
-          maxInvestment: uiBounds.maxInvestment,
-          leverage,
-          investmentLimitDecision: uiLimit,
-          capFailureReason: capResult.reason,
-          leverageFallback,
-          lastProfit: profit,
-        };
-      }
-      // Re-query both the UI range and full amount at the reduced investment.
-      // This remains one bot only; the excluded remainder is idle capital.
-      continue;
-    }
-    if (uiLimit.action === "reduce_leverage") {
+    if (clonePlan.action === "reduce_leverage") {
       const previousLeverage = leverage;
       leverage = stepDownLeverage(leverage);
+      stricterFullCheckMax = null;
       const step = {
-        source: "ui_displayed_max_investment",
+        source: "finite_pair_clone_capacity",
         fromLeverage: previousLeverage,
         toLeverage: leverage,
-        requestedInvestment: investment,
+        requiredCloneCount: clonePlan.requiredCloneCount,
+        pairLimit: clonePlan.pairLimit,
         availableCapital: freeNum,
         uiDisplayedMaxInvestment: uiBounds.maxInvestment,
-        validationMessage: uiBounds.message,
       };
       leverageFallback.applied = true;
       leverageFallback.selectedLeverage = leverage;
@@ -2608,11 +2683,39 @@ async function run() {
       console.log(JSON.stringify({ leverageFallbackStep: step }));
       continue;
     }
+    if (!recordCloneBatch(clonePlan, "ui_displayed_max_investment")) {
+      return {
+        message: "Invalid per-clone investment in batch plan — skip create",
+        pair: `${base}_${quote}`,
+        clonePlan,
+        leverageFallback,
+        lastProfit: profit,
+      };
+    }
+    const uiLimit = resolveInvestmentLimit({
+      requestedInvestment: investment,
+      maximumInvestment: effectiveMaximum,
+      minimumInvestment: uiBounds.minInvestmentExact ?? uiBounds.minInvestment,
+      leverage,
+      minimumLeverage: MIN_FUTURES_GRID_LEVERAGE,
+      bufferBps: INVESTMENT_SAFETY_BUFFER_BPS,
+      decimals: investmentPrecision,
+    });
+    if (uiLimit.action !== "keep") {
+      return {
+        message: "Clone batch planner and exchange investment-limit guard disagree — skip create",
+        pair: `${base}_${quote}`,
+        investment,
+        clonePlan,
+        investmentLimitDecision: uiLimit,
+        leverageFallback,
+        lastProfit: profit,
+      };
+    }
 
     // The full-investment validator remains mandatory after the UI range fits.
-    // It may expose a stricter max for the same amount; when it does, step
-    // leverage down and repeat the independent UI-range probe at that lower
-    // leverage before deciding whether creation is allowed.
+    // If it exposes a stricter maximum, re-plan the entire clone batch against
+    // that maximum and repeat both validations before any create.
     lastCheckBody = { base, quote, buOrderData: buildCheckBuOrderData() };
     try {
       checkRaw = await signedPost(
@@ -2641,61 +2744,49 @@ async function run() {
     leverageFallback.selectedLeverage = leverage;
 
     if (fullCheckBounds.maxInvestment != null) {
-      const fullCheckLimit = resolveInvestmentLimit({
-        requestedInvestment: investment,
-        maximumInvestment: fullCheckBounds.maxInvestmentExact ?? fullCheckBounds.maxInvestment,
+      const uiMaximum = uiBounds.maxInvestmentExact ?? uiBounds.maxInvestment;
+      const fullMaximum = fullCheckBounds.maxInvestmentExact ?? fullCheckBounds.maxInvestment;
+      const effectiveMaximum = exceedsExchangeMaxInvestment(uiMaximum, fullMaximum)
+        ? fullMaximum
+        : uiMaximum;
+      const fullPlan = planFuturesGridCloneBatch({
+        availableInvestment: freeNum,
+        maximumInvestment: effectiveMaximum,
         minimumInvestment: fullCheckBounds.minInvestmentExact ??
           fullCheckBounds.minInvestment ?? uiBounds.minInvestmentExact ?? uiBounds.minInvestment,
+        pairLimit,
         leverage,
         minimumLeverage: MIN_FUTURES_GRID_LEVERAGE,
-        bufferBps: INVESTMENT_SAFETY_BUFFER_BPS,
+        quoteToUsdtRate,
         decimals: investmentPrecision,
+        bufferBps: INVESTMENT_SAFETY_BUFFER_BPS,
       });
-      if (fullCheckLimit.action === "skip") {
+      if (fullPlan.action === "skip") {
         return {
-          message: "Full-amount check produced an unsafe 1x investment cap — skip create",
+          message: "Full-amount check produced unsafe clone-batch investment bounds — skip create",
           pair: `${base}_${quote}`,
           availableCapital: freeNum,
           investment,
           uiDisplayedMaxInvestment: uiBounds.maxInvestment,
           fullAmountCheckMaxInvestment: fullCheckBounds.maxInvestment,
           leverage,
-          investmentLimitDecision: fullCheckLimit,
+          clonePlan: fullPlan,
           leverageFallback,
           lastProfit: profit,
           checkBody: lastCheckBody,
           checkResult: checkRaw,
         };
       }
-      if (fullCheckLimit.action === "cap") {
-        const capResult = applyOneXInvestmentCap(
-          fullCheckLimit,
-          "stricter_full_amount_check_max_investment_at_1x",
-        );
-        if (!capResult.applied) {
-          return {
-            message: "Full-amount 1x investment cap could not be applied safely — skip create",
-            pair: `${base}_${quote}`,
-            availableCapital: freeNum,
-            investment,
-            fullAmountCheckMaxInvestment: fullCheckBounds.maxInvestment,
-            leverage,
-            investmentLimitDecision: fullCheckLimit,
-            capFailureReason: capResult.reason,
-            leverageFallback,
-            lastProfit: profit,
-          };
-        }
-        continue;
-      }
-      if (fullCheckLimit.action === "reduce_leverage") {
+      if (fullPlan.action === "reduce_leverage") {
         const previousLeverage = leverage;
         leverage = stepDownLeverage(leverage);
+        stricterFullCheckMax = null;
         const step = {
-          source: "stricter_full_amount_check_max_investment_then_reprobe_ui",
+          source: "stricter_full_amount_check_pair_clone_capacity",
           fromLeverage: previousLeverage,
           toLeverage: leverage,
-          requestedInvestment: investment,
+          requiredCloneCount: fullPlan.requiredCloneCount,
+          pairLimit: fullPlan.pairLimit,
           uiDisplayedMaxInvestment: uiBounds.maxInvestment,
           fullAmountCheckMaxInvestment: fullCheckBounds.maxInvestment,
           validationResult: checkRaw.result,
@@ -2705,6 +2796,31 @@ async function run() {
         leverageFallback.selectedLeverage = leverage;
         leverageFallback.steps.push(step);
         console.log(JSON.stringify({ leverageFallbackStep: step }));
+        continue;
+      }
+      const investmentChanged = fullPlan.investmentPerClone !== investment ||
+        fullPlan.cloneCount !== cloneBatch?.cloneCount;
+      if (!recordCloneBatch(fullPlan, "stricter_full_amount_check_max_investment")) {
+        return {
+          message: "Full-amount clone-batch investment could not be applied safely — skip create",
+          pair: `${base}_${quote}`,
+          clonePlan: fullPlan,
+          leverageFallback,
+          lastProfit: profit,
+        };
+      }
+      if (effectiveMaximum !== uiMaximum) stricterFullCheckMax = fullMaximum;
+      if (investmentChanged) {
+        clonePlanAdjustments += 1;
+        if (clonePlanAdjustments > MAX_ONE_X_CAP_ADJUSTMENTS) {
+          return {
+            message: "Full-amount clone-batch plan did not converge within the adjustment limit — skip create",
+            pair: `${base}_${quote}`,
+            clonePlan: fullPlan,
+            leverageFallback,
+            lastProfit: profit,
+          };
+        }
         continue;
       }
     }
@@ -2718,7 +2834,7 @@ async function run() {
   if (checkRaw && checkRaw.result === false) {
     const msg = String(checkRaw.message || "");
     const minInv = toNum(checkRaw.data?.min_investment ?? checkRaw.data?.minInvestment);
-    if (minInv != null && minInv > freeNum) {
+    if (minInv != null && minInv > toNum(investment)) {
       const reason = exchangeReason(checkRaw);
       return {
         message: reason
@@ -2757,6 +2873,65 @@ async function run() {
       requestedInvestment = toNum(investment);
       leverageFallback.requestedInvestment = investment;
       leverageFallback.investmentPrecision = investmentPrecision;
+      if (cloneBatch) {
+        cloneBatch = {
+          ...cloneBatch,
+          investmentPerClone: investment,
+          finalInvestmentPerClone: investment,
+          finalTotalInvestment: multiplyDecimalStringByInteger(
+            investment,
+            cloneBatch.cloneCount,
+            investmentPrecision,
+          ),
+          precisionAdjusted: true,
+        };
+        leverageFallback.cloneBatch = cloneBatch;
+        leverageFallback.investmentCap.finalInvestment = investment;
+      }
+
+      if (!precisionOnlyCreateFallback && cloneBatch) {
+        const precisionPlan = planFuturesGridCloneBatch({
+          availableInvestment: freeNum,
+          maximumInvestment: cloneBatch.maximumInvestment,
+          minimumInvestment: cloneBatch.minimumInvestment,
+          pairLimit,
+          leverage,
+          minimumLeverage: MIN_FUTURES_GRID_LEVERAGE,
+          quoteToUsdtRate,
+          decimals: investmentPrecision,
+          bufferBps: INVESTMENT_SAFETY_BUFFER_BPS,
+        });
+        if (
+          precisionPlan.action !== "create_batch" ||
+          precisionPlan.cloneCount !== cloneBatch.cloneCount ||
+          precisionPlan.investmentPerClone !== investment
+        ) {
+          return {
+            message: "Spending-precision adjustment changed the safe clone plan — skip create",
+            pair: `${base}_${quote}`,
+            availableCapital: freeNum,
+            investment,
+            investmentPrecision,
+            priorCloneBatch: cloneBatch,
+            precisionClonePlan: precisionPlan,
+            leverageFallback,
+            checkBody: lastCheckBody,
+            checkResult: checkRaw,
+          };
+        }
+        cloneBatch = {
+          ...precisionPlan,
+          finalInvestmentPerClone: investment,
+          finalTotalInvestment: multiplyDecimalStringByInteger(
+            investment,
+            precisionPlan.cloneCount,
+            investmentPrecision,
+          ),
+          precisionAdjusted: true,
+        };
+        leverageFallback.cloneBatch = cloneBatch;
+        leverageFallback.investmentCap.finalInvestment = investment;
+      }
 
       try {
         lastCheckBody = { base, quote, buOrderData: buildCheckBuOrderData() };
@@ -2779,6 +2954,21 @@ async function run() {
         requestedInvestment = toNum(investment);
         leverageFallback.requestedInvestment = investment;
         leverageFallback.precisionFallbackCheckParamsMaxDecimals = spendDp;
+        if (cloneBatch) {
+          cloneBatch = {
+            ...cloneBatch,
+            investmentPerClone: investment,
+            finalInvestmentPerClone: investment,
+            finalTotalInvestment: multiplyDecimalStringByInteger(
+              investment,
+              cloneBatch.cloneCount,
+              investmentPrecision,
+            ),
+            precisionOnlyCreateFallback: true,
+          };
+          leverageFallback.cloneBatch = cloneBatch;
+          leverageFallback.investmentCap.finalInvestment = investment;
+        }
         console.log(JSON.stringify({
           precisionOnlyCreateFallback,
           action: "attempt_create_with_original_quote_investment",
@@ -2812,8 +3002,7 @@ async function run() {
       if (
         /less than min investment/i.test(String(checkRaw.message || "")) &&
         minInvestment != null &&
-        minInvestment <= freeNum &&
-        toNum(investment) < minInvestment
+        minInvestment > toNum(investment)
       ) {
         const minimumAtSpendingPrecision = ceilDecimalString(
           minInvestmentRaw,
@@ -2822,10 +3011,10 @@ async function run() {
         const minimumAtSpendingPrecisionNum = toNum(minimumAtSpendingPrecision);
         if (
           minimumAtSpendingPrecisionNum != null &&
-          minimumAtSpendingPrecisionNum > freeNum
+          minimumAtSpendingPrecisionNum > toNum(investment)
         ) {
           return {
-            message: "No valid quote investment fits the available balance at Pionex spending precision — skip create",
+            message: "No valid per-clone investment fits the planned batch allocation at Pionex spending precision — skip create",
             pair: `${base}_${quote}`,
             lastProfit: profit,
             currentPrice,
@@ -2836,7 +3025,7 @@ async function run() {
             investmentPrecision,
             minInvestment,
             minimumAtSpendingPrecision,
-            additionalCapitalRequired: minimumAtSpendingPrecisionNum - freeNum,
+            additionalCapitalRequired: minimumAtSpendingPrecisionNum - toNum(investment),
             newRange: { top, bottom, mid: newMid, gridType, row: rowCount },
             templateRow,
             isCoinMargined,
@@ -2869,82 +3058,272 @@ async function run() {
     }
   }
 
-  // Re-check immediately before the non-idempotent create POST. This closes
-  // the time-of-check/time-of-use window while balances, prices and parameters
-  // were being prepared, and also catches a bot started outside this workflow.
-  const finalRunningResult = await fetchBotOrders(BOT_ORDER_STATUS.RUNNING, pionex);
-  if (finalRunningResult.orders.length > 0 || finalRunningResult.hasMore) {
+  if (!cloneBatch || cloneBatch.action !== "create_batch" ||
+      !Number.isSafeInteger(cloneBatch.cloneCount) || cloneBatch.cloneCount < 1) {
     return {
-      message: finalRunningResult.orders.length > 0
-        ? "A futures-grid bot appeared during validation — skip create"
-        : "Running-order list is incomplete before create — skip safely",
+      message: "Clone batch was not safely planned — skip create",
       pair: `${base}_${quote}`,
-      runningBotIds: finalRunningResult.orders.map((item) => item.buOrderId).filter(Boolean),
+      cloneBatch,
+      leverageFallback,
       lastBotId: lastBot.buOrderId,
-      profitabilityStatus: profitabilityDecision.status,
-      profitabilityReason: profitabilityDecision.reason,
     };
   }
 
-  const createBody = { base, quote, note: BOT_NOTE, buOrderData: buildCreateBuOrderData() };
-  let raw;
+  const createdBotIds = [];
+  const cloneVerifications = [];
+  let lastOrder = null;
+  let lastRaw = null;
+  let lastStopConfigVerification = null;
+
+  for (let cloneIndex = 0; cloneIndex < cloneBatch.cloneCount; cloneIndex += 1) {
+    // The first iteration requires an empty running list. Later iterations may
+    // see only bot IDs already created by this exact serialized workflow run.
+    let finalRunningResult;
+    try {
+      finalRunningResult = await fetchBotOrders(BOT_ORDER_STATUS.RUNNING, pionex, { maxPages: 100 });
+    } catch (error) {
+      return {
+        message: createdBotIds.length
+          ? "PARTIAL BOT BATCH CREATED — running-order recheck failed; remaining creates stopped"
+          : "Could not verify running-order list before create — skip safely",
+        pair: `${base}_${quote}`,
+        createdBotCount: createdBotIds.length,
+        intendedCloneCount: cloneBatch.cloneCount,
+        createdBotIds,
+        error: error?.message || String(error),
+        cloneBatch,
+        leverageFallback,
+      };
+    }
+    const createdIdSet = new Set(createdBotIds.map(String));
+    const unexpectedRunning = finalRunningResult.orders.filter((item) =>
+      !item?.buOrderId || !createdIdSet.has(String(item.buOrderId))
+    );
+    if (finalRunningResult.hasMore || unexpectedRunning.length > 0) {
+      return {
+        message: createdBotIds.length
+          ? "PARTIAL BOT BATCH CREATED — an unexpected running bot appeared or the order list is incomplete; remaining creates stopped"
+          : unexpectedRunning.length
+            ? "A futures-grid bot appeared during validation — skip create"
+            : "Running-order list is incomplete before create — skip safely",
+        pair: `${base}_${quote}`,
+        createdBotCount: createdBotIds.length,
+        intendedCloneCount: cloneBatch.cloneCount,
+        createdBotIds,
+        unexpectedRunningCount: unexpectedRunning.length,
+        cloneBatch,
+        leverageFallback,
+      };
+    }
+
+    const createBody = { base, quote, note: BOT_NOTE, buOrderData: buildCreateBuOrderData() };
+    let raw;
+    try {
+      // Create is non-idempotent. Any transport/transient ambiguity stops the
+      // batch immediately; never retry or submit another clone after ambiguity.
+      raw = await signedPost("/api/v1/bot/orders/futuresGrid/create", createBody);
+    } catch (error) {
+      const errorPayload = error?.response?.data || {
+        message: error?.message || String(error),
+        status: error?.status ?? null,
+        outcome: "unknown_after_create_request",
+      };
+      return {
+        message: "CREATE OUTCOME UNKNOWN — request may have reached Pionex; remaining clone creates stopped and automatic retry is disabled",
+        pair: `${base}_${quote}`,
+        createdBotCount: createdBotIds.length,
+        intendedCloneCount: cloneBatch.cloneCount,
+        createdBotIds,
+        lastBotId: lastBot.buOrderId,
+        leverage,
+        investment,
+        createResult: errorPayload,
+        cloneBatch,
+        leverageFallback,
+      };
+    }
+
+    if (raw?.result === false && isTransientCreateError(raw)) {
+      return {
+        message: "CREATE OUTCOME UNKNOWN — Pionex returned a transient create error; remaining clone creates stopped and automatic retry is disabled",
+        pair: `${base}_${quote}`,
+        createdBotCount: createdBotIds.length,
+        intendedCloneCount: cloneBatch.cloneCount,
+        createdBotIds,
+        lastBotId: lastBot.buOrderId,
+        leverage,
+        investment,
+        createResult: raw,
+        cloneBatch,
+        leverageFallback,
+      };
+    }
+
+    const order = raw?.data || raw || {};
+    const ok = Boolean(order.buOrderId) && raw?.result !== false;
+    if (!ok) {
+      const reason = exchangeReason(raw, checkRaw);
+      if (raw?.result !== false) {
+        return {
+          message: "CREATE OUTCOME UNKNOWN — Pionex response did not confirm an order ID; remaining clone creates stopped and automatic retry is disabled",
+          pair: `${base}_${quote}`,
+          createdBotCount: createdBotIds.length,
+          intendedCloneCount: cloneBatch.cloneCount,
+          createdBotIds,
+          failedCloneIndex: cloneIndex + 1,
+          lastBotId: lastBot.buOrderId,
+          leverage,
+          investment,
+          createResult: raw,
+          cloneBatch,
+          leverageFallback,
+        };
+      }
+      return {
+        message: createdBotIds.length
+          ? `PARTIAL BOT BATCH CREATED — Pionex rejected clone ${cloneIndex + 1} of ${cloneBatch.cloneCount}${reason ? `: ${reason}` : ""}`
+          : reason ? `CREATE FAILED: ${reason}` : "CREATE FAILED",
+        pair: `${base}_${quote}`,
+        createdBotCount: createdBotIds.length,
+        intendedCloneCount: cloneBatch.cloneCount,
+        createdBotIds,
+        failedCloneIndex: cloneIndex + 1,
+        lastBotId: lastBot.buOrderId,
+        lastProfit: profit,
+        profitSource,
+        profitabilityStatus: profitabilityDecision.status,
+        profitabilityReason: profitabilityDecision.reason,
+        leverage,
+        investment,
+        createResult: raw,
+        cloneBatch,
+        leverageFallback,
+      };
+    }
+
+    createdBotIds.push(String(order.buOrderId));
+    lastOrder = order;
+    lastRaw = raw;
+    const expectedCloneConfiguration = {
+      ...resolvedStops,
+      top,
+      bottom,
+      row: rowCount,
+      gridType,
+      trend,
+      leverage,
+      quoteInvestment: investment,
+      ...(isCoinMargined
+        ? {
+            investCoin: quote,
+            investmentFrom: "USER",
+            cateType: "FUTURE_GRID_COIN_MARGINED",
+          }
+        : {}),
+    };
+    lastStopConfigVerification = await verifyCreatedStopConfiguration(
+      order.buOrderId,
+      expectedCloneConfiguration,
+    );
+    cloneVerifications.push({
+      cloneIndex: cloneIndex + 1,
+      verified: lastStopConfigVerification.verified,
+      status: lastStopConfigVerification.status,
+      checks: lastStopConfigVerification.checks,
+      attempts: lastStopConfigVerification.attempts,
+    });
+    if (!lastStopConfigVerification.verified) {
+      return {
+        message: "BOT CREATED BUT STRATEGY / TAKE-PROFIT / STOP-LOSS CONFIGURATION NOT VERIFIED — remaining clone creates stopped",
+        pair: `${base}_${quote}`,
+        createdBotCount: createdBotIds.length,
+        intendedCloneCount: cloneBatch.cloneCount,
+        createdBotIds,
+        lastBotId: lastBot.buOrderId,
+        lastProfit: profit,
+        profitSource,
+        profitabilityStatus: profitabilityDecision.status,
+        profitabilityReason: profitabilityDecision.reason,
+        leverage,
+        investment,
+        cloneBatch,
+        cloneVerifications,
+        stopConfigVerification: lastStopConfigVerification,
+        createResult: raw,
+        leverageFallback,
+      };
+    }
+  }
+
+  let finalOrderVisibility;
   try {
-    // This endpoint is non-idempotent. Never blindly retry a POST whose
-    // response is transient/ambiguous: Pionex may have accepted it already.
-    raw = await signedPost("/api/v1/bot/orders/futuresGrid/create", createBody);
+    const finalRunningResult = await fetchBotOrders(BOT_ORDER_STATUS.RUNNING, pionex, { maxPages: 100 });
+    const runningIds = new Set(
+      finalRunningResult.orders
+        .map((item) => item?.buOrderId)
+        .filter(Boolean)
+        .map(String),
+    );
+    const finishedVerifiedIds = new Set(
+      cloneVerifications
+        .filter((item) => item.verified &&
+          String(item.status || "").toLowerCase() === BOT_ORDER_STATUS.FINISHED)
+        .map((item) => createdBotIds[item.cloneIndex - 1])
+        .filter(Boolean)
+        .map(String),
+    );
+    const missingCreatedIds = createdBotIds.filter((id) =>
+      !runningIds.has(String(id)) && !finishedVerifiedIds.has(String(id))
+    );
+    const createdIdSet = new Set(createdBotIds.map(String));
+    const unexpectedRunningAfterBatch = finalRunningResult.orders.filter((item) =>
+      !item?.buOrderId || !createdIdSet.has(String(item.buOrderId))
+    );
+    finalOrderVisibility = {
+      runningOrderCount: finalRunningResult.orders.length,
+      finishedDetailVerifiedCount: finishedVerifiedIds.size,
+      missingCreatedIds,
+      unexpectedRunningCount: unexpectedRunningAfterBatch.length,
+      runningListComplete: !finalRunningResult.hasMore,
+      everyCreatedIdReconciled: missingCreatedIds.length === 0,
+    };
+    if (
+      finalRunningResult.hasMore ||
+      missingCreatedIds.length > 0 ||
+      unexpectedRunningAfterBatch.length > 0
+    ) {
+      return {
+        message: "BOT CREATED BUT RUNNING-ORDER VISIBILITY NOT VERIFIED — batch complete but exchange order-list reconciliation is incomplete",
+        pair: `${base}_${quote}`,
+        createdBotCount: createdBotIds.length,
+        intendedCloneCount: cloneBatch.cloneCount,
+        createdBotIds,
+        finalOrderVisibility,
+        cloneBatch,
+        leverageFallback,
+        cloneVerifications,
+      };
+    }
   } catch (error) {
-    const errorPayload = error?.response?.data || {
-      message: error?.message || String(error),
-      status: error?.status ?? null,
-      outcome: "unknown_after_create_request",
-    };
     return {
-      message: "CREATE OUTCOME UNKNOWN — request may have reached Pionex; automatic retry intentionally disabled",
+      message: "BOT CREATED BUT RUNNING-ORDER VISIBILITY NOT VERIFIED — final exchange order-list check failed",
       pair: `${base}_${quote}`,
-      lastBotId: lastBot.buOrderId,
-      lastProfit: profit,
-      profitSource,
-      profitabilityStatus: profitabilityDecision.status,
-      profitabilityReason: profitabilityDecision.reason,
-      leverage,
-      investment,
-      createResult: errorPayload,
+      createdBotCount: createdBotIds.length,
+      intendedCloneCount: cloneBatch.cloneCount,
+      createdBotIds,
+      finalOrderVisibilityError: error?.message || String(error),
+      cloneBatch,
+      leverageFallback,
+      cloneVerifications,
     };
   }
 
-  if (raw?.result === false && isTransientCreateError(raw)) {
-    return {
-      message: "CREATE OUTCOME UNKNOWN — Pionex returned a transient create error; automatic retry intentionally disabled",
-      pair: `${base}_${quote}`,
-      lastBotId: lastBot.buOrderId,
-      lastProfit: profit,
-      profitSource,
-      profitabilityStatus: profitabilityDecision.status,
-      profitabilityReason: profitabilityDecision.reason,
-      leverage,
-      investment,
-      createResult: raw,
-    };
-  }
-
-  const order = raw?.data || raw || {};
-  const ok = Boolean(order.buOrderId) && raw?.result !== false;
-  const createdTop = order?.buOrderData?.top || top;
-  const createdBottom = order?.buOrderData?.bottom || bottom;
-  const failReason = ok ? null : exchangeReason(raw, checkRaw);
-  const stopConfigVerification = ok
-    ? await verifyCreatedStopConfiguration(order.buOrderId, resolvedStops)
-    : null;
+  const createdTop = lastOrder?.buOrderData?.top || top;
+  const createdBottom = lastOrder?.buOrderData?.bottom || bottom;
   return {
-    message: ok
-      ? !stopConfigVerification?.verified
-        ? "BOT CREATED BUT TAKE-PROFIT / STOP-LOSS CONFIGURATION NOT VERIFIED"
-        : precisionOnlyCreateFallback
-          ? "BOT CREATED (precision-only checkParams mismatch; create accepted original quote amount)"
-          : "BOT CREATED (last bot was profitable, range recentered; TP/SL verified)"
-      : failReason
-        ? `CREATE FAILED: ${failReason}`
-        : "CREATE FAILED",
+    message: precisionOnlyCreateFallback
+      ? `BOT CREATED (${createdBotIds.length} same-parameter clones; precision-only checkParams mismatch accepted by create)`
+      : `BOT CREATED (${createdBotIds.length} same-parameter Futures Grid clones; all persisted settings verified)`,
     pair: `${base}_${quote}`,
     lastBotId: lastBot.buOrderId,
     lastProfit: profit,
@@ -2967,6 +3346,11 @@ async function run() {
     },
     midErrorPct: midErr != null ? midErr * 100 : null,
     investment,
+    totalInvestment: cloneBatch.finalTotalInvestment ?? cloneBatch.totalInvestment,
+    unusedInvestment: cloneBatch.unusedInvestment,
+    cloneCount: createdBotIds.length,
+    createdBotIds,
+    cloneBatch,
     investmentPrecision,
     freeBefore: freeNum,
     leverage,
@@ -2984,12 +3368,14 @@ async function run() {
     slType: lossStopType,
     slSource: lossStopSource,
     resolvedStops,
-    stopConfigVerification,
+    stopConfigVerification: lastStopConfigVerification,
+    cloneVerifications,
+    finalOrderVisibility,
     note: BOT_NOTE,
-    buOrderId: order.buOrderId || null,
-    status: order.status || null,
+    buOrderId: lastOrder?.buOrderId || null,
+    status: lastOrder?.status || null,
     checkResult: checkRaw,
-    createResult: raw,
+    createResult: lastRaw,
   };
 }
 
@@ -3002,6 +3388,7 @@ run()
       String(out.message || "").startsWith("CREATE FAILED") ||
       String(out.message || "").includes("NOT VERIFIED") ||
       String(out.message || "").includes("CREATE OUTCOME UNKNOWN") ||
+      String(out.message || "").includes("PARTIAL BOT BATCH CREATED") ||
       out.message === "Error"
     ) {
       process.exit(1);
