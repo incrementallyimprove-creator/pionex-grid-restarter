@@ -384,6 +384,8 @@ assert.ok(accountWorkflow.includes('PARTIAL BOT BATCH CREATED'),
   "partial batches must retain their distinct failure classification");
 assert.ok(accountWorkflow.includes('CREATE OUTCOME UNKNOWN'),
   "ambiguous create acknowledgements must retain their distinct failure classification");
+assert.ok(accountWorkflow.includes('no longer available for U.S. IP'),
+  "Pionex U.S.-IP restrictions must be surfaced as a runner-location blocker without raw API output");
 assert.ok(!accountWorkflow.includes("created.*bot") && !accountWorkflow.includes("createResult.*true"),
   "createdBotCount and nested create acknowledgements must not be used as proof of full-batch success");
 assert.ok(!accountWorkflow.includes("grep -E '\"message\":' run-result.txt"),
