@@ -1,19 +1,10 @@
-// Pionex's current Futures Grid guide (updated 2026-08-25) identifies
-// these USDT perpetual markets as allowing up to 20 running bots per pair.
-const TWENTY_BOT_USDT_PAIRS = new Set([
-  "ADA/USDT",
-  "BNB/USDT",
-  "DOGE/USDT",
-  "SOL/USDT",
-  "XRP/USDT",
-]);
-
-// BTC/ETH perpetual markets have broader limits in the current guide, but
-// the guide does not publish an exact ceiling. They therefore use the same
-// conservative 20-clone planning fallback as every other unknown maximum.
-const UNKNOWN_PAIR_LIMIT_PAIRS = new Set([
+// The dedicated Pionex Futures Grid Bot FAQ (2024-05-10) says these markets
+// have no published pair-specific ceiling. The planner still applies the
+// user's conservative 20-clone fallback; null never means unlimited.
+const NO_PAIR_COUNT_LIMIT = new Set([
   "BTC/USDT",
   "ETH/USDT",
+  "BNB/USDT",
   "ETH/BTC",
 ]);
 
@@ -69,20 +60,17 @@ function normalizePairPart(value) {
 }
 
 /**
- * Current Pionex Futures Grid pair-limit guidance:
- * - ADA/USDT, BNB/USDT, DOGE/USDT, SOL/USDT and XRP/USDT: up to 20.
- * - BTC/USDT, ETH/USDT and ETH/BTC: broader limits, but no exact public
- *   ceiling; return null so the planner applies its conservative 20 fallback.
- * - Other pairs: up to 5.
+ * Dedicated Pionex Futures Grid Bot FAQ pair limits:
+ * - BTC/USDT, ETH/USDT, BNB/USDT and ETH/BTC: no published pair-count cap.
+ * - Other coin pairs: maximum five running Futures Grid bots per pair.
  *
- * Source: https://www.pionex.com/blog/what-is-the-maximum-number-of-grid-separate-trades-i-can-open/
- * (Pionex page last updated 2026-08-25). null never means unlimited.
+ * Source: https://www.pionex.com/blog/futures-grid-bot-faq/
+ * (published May 10, 2024). A missing pair cap is never treated as unlimited:
+ * the planner resolves null to the conservative 20-clone fallback.
  */
 export function futuresGridPairBotLimit(base, quote) {
   const pair = normalizePairPart(base) + "/" + normalizePairPart(quote);
-  if (TWENTY_BOT_USDT_PAIRS.has(pair)) return 20;
-  if (UNKNOWN_PAIR_LIMIT_PAIRS.has(pair)) return null;
-  return 5;
+  return NO_PAIR_COUNT_LIMIT.has(pair) ? null : 5;
 }
 
 function resolveAccountTierLimit({
