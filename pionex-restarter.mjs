@@ -2714,9 +2714,8 @@ async function run() {
     }
 
     // The full-investment validator remains mandatory after the UI range fits.
-    // It may expose a stricter max for the same amount; when it does, step
-    // leverage down and repeat the independent UI-range probe at that lower
-    // leverage before deciding whether creation is allowed.
+    // If it exposes a stricter maximum, re-plan the entire clone batch against
+    // that maximum and repeat both validations before any create.
     lastCheckBody = { base, quote, buOrderData: buildCheckBuOrderData() };
     try {
       checkRaw = await signedPost(
@@ -3081,7 +3080,7 @@ async function run() {
     // see only bot IDs already created by this exact serialized workflow run.
     let finalRunningResult;
     try {
-      finalRunningResult = await fetchBotOrders(BOT_ORDER_STATUS.RUNNING, pionex);
+      finalRunningResult = await fetchBotOrders(BOT_ORDER_STATUS.RUNNING, pionex, { maxPages: 100 });
     } catch (error) {
       return {
         message: createdBotIds.length
@@ -3258,7 +3257,7 @@ async function run() {
 
   let finalOrderVisibility;
   try {
-    const finalRunningResult = await fetchBotOrders(BOT_ORDER_STATUS.RUNNING, pionex);
+    const finalRunningResult = await fetchBotOrders(BOT_ORDER_STATUS.RUNNING, pionex, { maxPages: 100 });
     const runningIds = new Set(
       finalRunningResult.orders
         .map((item) => item?.buOrderId)
