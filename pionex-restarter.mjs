@@ -3348,7 +3348,9 @@ async function run() {
     }
 
     const order = raw?.data || raw || {};
-    const ok = Boolean(order.buOrderId) && raw?.result !== false;
+    // The Pionex API envelope defines result:boolean. An order ID without an
+    // explicit result:true is not a confirmed create acknowledgement.
+    const ok = raw?.result === true && Boolean(order.buOrderId);
     if (!ok) {
       const reason = exchangeReason(raw, checkRaw);
       if (raw?.result !== false) {
