@@ -138,6 +138,9 @@ const knownLargerLimitUnknownQuoteRate = planFuturesGridCloneBatch({
 });
 assert.equal(knownLargerLimitUnknownQuoteRate.action, "reduce_leverage");
 assert.equal(knownLargerLimitUnknownQuoteRate.effectiveCloneLimit, 20);
+assert.equal(knownLargerLimitUnknownQuoteRate.postReserveCloneLimit, 30);
+assert.equal(knownLargerLimitUnknownQuoteRate.requiredCloneCount, 21);
+assert.equal(knownLargerLimitUnknownQuoteRate.postReserveRequiredCloneCount, 19);
 assert.equal(knownLargerLimitUnknownQuoteRate.bufferApplied, true);
 const knownLargerAfterStepDown = planFuturesGridCloneBatch({
   ...common,
