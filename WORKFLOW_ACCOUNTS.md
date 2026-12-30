@@ -12,9 +12,9 @@ variables → Actions → Repository secrets**:
 
 | Account | Enable secret | Exact value required |
 | --- | --- | --- |
-| Account 1 | `PIONEX_ACCOUNT_1_ENABLED` | `1` |
-| Account 2 | `PIONEX_ACCOUNT_2_ENABLED` | `1` |
-| Account 3 | `PIONEX_ACCOUNT_3_ENABLED` | `1` |
+| Account 1 | `PIONEX_ACCOUNT_ENABLED` (matches unsuffixed API key/secret) | `1` |
+| Account 2 | `PIONEX_ACCOUNT_ENABLED_0` (matches API key/secret suffix `_0`) | `1` |
+| Account 3 | `PIONEX_ACCOUNT_ENABLED_1` (matches API key/secret suffix `_1`) | `1` |
 
 An account is enabled if and only if its corresponding secret is the exact
 string `1`. Every other value disables that account: `0`, `true`, `yes`,

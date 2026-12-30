@@ -196,8 +196,8 @@ three independent Pionex accounts. Account 1 preserves the existing
 `PIONEX_API_KEY` / `PIONEX_API_SECRET` pair; account 2 preserves
 `PIONEX_API_KEY_0` / `PIONEX_API_SECRET_0`; account 3 uses
 `PIONEX_API_KEY_1` / `PIONEX_API_SECRET_1`. Enable flags are
-`PIONEX_ACCOUNT_1_ENABLED`, `PIONEX_ACCOUNT_2_ENABLED`, and
-`PIONEX_ACCOUNT_3_ENABLED`, with exact string `1` required.
+`PIONEX_ACCOUNT_ENABLED`, `PIONEX_ACCOUNT_ENABLED_0`, and
+`PIONEX_ACCOUNT_ENABLED_1`, with exact string `1` required.
 
 All account jobs depend only on the shared offline tests job; there are no
 account-to-account dependency edges. Account jobs can therefore run in

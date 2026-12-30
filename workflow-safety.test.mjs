@@ -40,7 +40,7 @@ assert.match(live, /PIONEX_API_KEY: \$\{\{ secrets\.PIONEX_API_KEY_0 \}\}/,
 assert.match(live, /PIONEX_API_SECRET: \$\{\{ secrets\.PIONEX_API_SECRET_0 \}\}/,
   "account 2 must use a separate optional API secret");
 const account3WorkflowBlock = live.slice(live.indexOf("  account_3:"));
-assert.ok(account3WorkflowBlock.includes("PIONEX_ACCOUNT_ENABLED: ${{ secrets.PIONEX_ACCOUNT_3_ENABLED }}"),
+assert.ok(account3WorkflowBlock.includes("PIONEX_ACCOUNT_ENABLED: ${{ secrets.PIONEX_ACCOUNT_ENABLED_1 }}"),
   "account 3 must have its own exact enable secret");
 assert.match(live, /PIONEX_PEER_1_API_KEY: \$\{\{ secrets\.PIONEX_API_KEY \}\}/,
   "peer API keys must be passed only to the non-logging duplicate-key guard");
@@ -111,7 +111,7 @@ for (const caseName of ["both values missing", "key without its secret", "secret
     `credential-pair regression coverage must include ${caseName}`);
 }
 const accountDocs = readFileSync("WORKFLOW_ACCOUNTS.md", "utf8");
-for (const secretName of ["PIONEX_API_KEY_0", "PIONEX_API_SECRET_0", "PIONEX_ACCOUNT_3_ENABLED", "PIONEX_API_KEY_1", "PIONEX_API_SECRET_1"]) {
+for (const secretName of ["PIONEX_API_KEY_0", "PIONEX_API_SECRET_0", "PIONEX_ACCOUNT_ENABLED_1", "PIONEX_API_KEY_1", "PIONEX_API_SECRET_1"]) {
   assert.ok(accountDocs.includes(secretName),
     `account setup documentation must list ${secretName}`);
 }
@@ -213,9 +213,9 @@ assert.match(accountEnableHelper, /environment\.PIONEX_ACCOUNT_ENABLED === "1"/,
   "the outbound API gate must enable an account only for the exact string 1");
 assert.match(accountEnableHelper, /assertPionexAccountEnabled\(environment\)/,
   "every Pionex HTTP request must pass through the fail-closed account guard");
-assert.match(live, /PIONEX_ACCOUNT_ENABLED:\s*\$\{\{\s*secrets\.PIONEX_ACCOUNT_1_ENABLED\s*\}\}/,
+assert.match(live, /PIONEX_ACCOUNT_ENABLED:\s*\$\{\{\s*secrets\.PIONEX_ACCOUNT_ENABLED\s*\}\}/,
   "account 1 must be controlled by its own GitHub Actions repository secret");
-assert.match(live, /PIONEX_ACCOUNT_ENABLED:\s*\$\{\{\s*secrets\.PIONEX_ACCOUNT_2_ENABLED\s*\}\}/,
+assert.match(live, /PIONEX_ACCOUNT_ENABLED:\s*\$\{\{\s*secrets\.PIONEX_ACCOUNT_ENABLED_0\s*\}\}/,
   "account 2 must be controlled by its own GitHub Actions repository secret");
 assert.match(accountWorkflow, /PIONEX_ACCOUNT_ENABLED:\s*\n\s+required:\s+false/,
   "the reusable workflow must accept the account enable secret as optional and fail closed when absent");
@@ -244,21 +244,21 @@ for (const gateway of ["hv-gate.mjs", "pionex-restarter.mjs", "inspect-running-s
     `${gateway} must not bypass the account guard with direct fetch`);
 }
 const stopAuditWorkflow = workflowText.get("stop-config-audit.yml");
-assert.match(stopAuditWorkflow, /id: account_enabled[\s\S]*?ACCOUNT_ENABLED:\s*\$\{\{\s*secrets\.PIONEX_ACCOUNT_1_ENABLED\s*\}\}[\s\S]*?if \[ "\$ACCOUNT_ENABLED" = "1" \]/,
+assert.match(stopAuditWorkflow, /id: account_enabled[\s\S]*?ACCOUNT_ENABLED:\s*\$\{\{\s*secrets\.PIONEX_ACCOUNT_ENABLED\s*\}\}[\s\S]*?if \[ "\$ACCOUNT_ENABLED" = "1" \]/,
   "the read-only stop audit must compare the exact account 1 repository secret before any Pionex request");
-assert.match(stopAuditWorkflow, /if: steps\.account_enabled\.outputs\.enabled == 'true'[\s\S]*?PIONEX_ACCOUNT_ENABLED:\s*\$\{\{\s*secrets\.PIONEX_ACCOUNT_1_ENABLED\s*\}\}/,
+assert.match(stopAuditWorkflow, /if: steps\.account_enabled\.outputs\.enabled == 'true'[\s\S]*?PIONEX_ACCOUNT_ENABLED:\s*\$\{\{\s*secrets\.PIONEX_ACCOUNT_ENABLED\s*\}\}/,
   "the stop audit request process must receive the same account 1 secret and only run after its gate");
 const hvRegressionWorkflow = workflowText.get("hv-regression.yml");
-assert.match(hvRegressionWorkflow, /id: account_enabled[\s\S]*?ACCOUNT_ENABLED:\s*\$\{\{\s*secrets\.PIONEX_ACCOUNT_1_ENABLED\s*\}\}[\s\S]*?if \[ "\$ACCOUNT_ENABLED" = "1" \]/,
+assert.match(hvRegressionWorkflow, /id: account_enabled[\s\S]*?ACCOUNT_ENABLED:\s*\$\{\{\s*secrets\.PIONEX_ACCOUNT_ENABLED\s*\}\}[\s\S]*?if \[ "\$ACCOUNT_ENABLED" = "1" \]/,
   "the read-only HV regression must compare the exact account 1 repository secret before any Pionex request");
-assert.match(hvRegressionWorkflow, /if: steps\.account_enabled\.outputs\.enabled == 'true'[\s\S]*?PIONEX_ACCOUNT_ENABLED:\s*\$\{\{\s*secrets\.PIONEX_ACCOUNT_1_ENABLED\s*\}\}/,
+assert.match(hvRegressionWorkflow, /if: steps\.account_enabled\.outputs\.enabled == 'true'[\s\S]*?PIONEX_ACCOUNT_ENABLED:\s*\$\{\{\s*secrets\.PIONEX_ACCOUNT_ENABLED\s*\}\}/,
   "the HV regression request process must receive the same account 1 secret and only run after its gate");
 const accountTest = readFileSync("pionex-account-enabled.test.mjs", "utf8");
 for (const value of ["undefined,", '"0"', '"true"', '"yes"', '" 1"', '"1 "']) {
   assert.ok(accountTest.includes(value),
     `account enable tests must include disabled value ${value}`);
 }
-for (const variableName of ["PIONEX_ACCOUNT_1_ENABLED", "PIONEX_ACCOUNT_2_ENABLED", "PIONEX_ACCOUNT_3_ENABLED"]) {
+for (const variableName of ["PIONEX_ACCOUNT_ENABLED", "PIONEX_ACCOUNT_ENABLED_0", "PIONEX_ACCOUNT_ENABLED_1"]) {
   assert.ok(accountDocs.includes(variableName),
     `account setup documentation must list ${variableName}`);
 }
@@ -268,7 +268,7 @@ assert.match(accountConfigSource, /hasDistinctApiKeyFromEnabledPeers/,
   "credential preflight must compare enabled peer account keys");
 assert.match(accountConfigSource, /PIONEX_PEER_/,
   "credential preflight must inspect peer enable flags and keys");
-assert.match(live, /PIONEX_ACCOUNT_3_ENABLED/,
+assert.match(live, /PIONEX_ACCOUNT_ENABLED_1/,
   "the third account enable secret must be passed into the live workflow");
 const clonePlannerSource = readFileSync("clone-batch-planner.mjs", "utf8");
 const githubRunSafetySource = readFileSync("github-run-safety.mjs", "utf8");
