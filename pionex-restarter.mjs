@@ -235,6 +235,18 @@ function toNum(v) {
   return Number.isFinite(n) ? n : null;
 }
 
+/** Multiply a plain positive decimal string by an integer without float drift. */
+function multiplyDecimalStringByInteger(value, multiplier, minimumDecimals = 0) {
+  const match = String(value ?? "").trim().match(/^(\d+)(?:\.(\d+))?$/);
+  if (!match || !Number.isSafeInteger(multiplier) || multiplier < 0) return null;
+  const fraction = match[2] || "";
+  const decimals = Math.max(minimumDecimals, fraction.length);
+  const units = BigInt(match[1] + fraction.padEnd(decimals, "0")) * BigInt(multiplier);
+  const scale = 10n ** BigInt(decimals);
+  if (decimals === 0) return String(units);
+  return `${units / scale}.${(units % scale).toString().padStart(decimals, "0")}`;
+}
+
 /**
  * Resolve each trigger as an inseparable value + type pair.
  *
@@ -2524,13 +2536,17 @@ async function run() {
   };
 
   const recordCloneBatch = (plan, source) => {
-    cloneBatch = plan;
+    cloneBatch = {
+      ...plan,
+      finalInvestmentPerClone: plan.investmentPerClone,
+      finalTotalInvestment: plan.totalInvestment,
+    };
     investment = plan.investmentPerClone;
     investmentBudget = investment;
     requestedInvestment = toNum(investment);
     leverageFallback.requestedInvestment = investment;
     leverageFallback.selectedLeverage = leverage;
-    leverageFallback.cloneBatch = plan;
+    leverageFallback.cloneBatch = cloneBatch;
     leverageFallback.investmentCap.finalInvestment = investment;
     if (plan.bufferApplied) {
       const event = {
@@ -2862,10 +2878,60 @@ async function run() {
         cloneBatch = {
           ...cloneBatch,
           investmentPerClone: investment,
-          totalInvestment: String(toNum(investment) * cloneBatch.cloneCount),
+          finalInvestmentPerClone: investment,
+          finalTotalInvestment: multiplyDecimalStringByInteger(
+            investment,
+            cloneBatch.cloneCount,
+            investmentPrecision,
+          ),
           precisionAdjusted: true,
         };
         leverageFallback.cloneBatch = cloneBatch;
+        leverageFallback.investmentCap.finalInvestment = investment;
+      }
+
+      if (!precisionOnlyCreateFallback && cloneBatch) {
+        const precisionPlan = planFuturesGridCloneBatch({
+          availableInvestment: freeNum,
+          maximumInvestment: cloneBatch.maximumInvestment,
+          minimumInvestment: cloneBatch.minimumInvestment,
+          pairLimit,
+          leverage,
+          minimumLeverage: MIN_FUTURES_GRID_LEVERAGE,
+          quoteToUsdtRate,
+          decimals: investmentPrecision,
+          bufferBps: INVESTMENT_SAFETY_BUFFER_BPS,
+        });
+        if (
+          precisionPlan.action !== "create_batch" ||
+          precisionPlan.cloneCount !== cloneBatch.cloneCount ||
+          precisionPlan.investmentPerClone !== investment
+        ) {
+          return {
+            message: "Spending-precision adjustment changed the safe clone plan — skip create",
+            pair: `${base}_${quote}`,
+            availableCapital: freeNum,
+            investment,
+            investmentPrecision,
+            priorCloneBatch: cloneBatch,
+            precisionClonePlan: precisionPlan,
+            leverageFallback,
+            checkBody: lastCheckBody,
+            checkResult: checkRaw,
+          };
+        }
+        cloneBatch = {
+          ...precisionPlan,
+          finalInvestmentPerClone: investment,
+          finalTotalInvestment: multiplyDecimalStringByInteger(
+            investment,
+            precisionPlan.cloneCount,
+            investmentPrecision,
+          ),
+          precisionAdjusted: true,
+        };
+        leverageFallback.cloneBatch = cloneBatch;
+        leverageFallback.investmentCap.finalInvestment = investment;
       }
 
       try {
@@ -2893,10 +2959,16 @@ async function run() {
           cloneBatch = {
             ...cloneBatch,
             investmentPerClone: investment,
-            totalInvestment: String(toNum(investment) * cloneBatch.cloneCount),
+            finalInvestmentPerClone: investment,
+            finalTotalInvestment: multiplyDecimalStringByInteger(
+              investment,
+              cloneBatch.cloneCount,
+              investmentPrecision,
+            ),
             precisionOnlyCreateFallback: true,
           };
           leverageFallback.cloneBatch = cloneBatch;
+          leverageFallback.investmentCap.finalInvestment = investment;
         }
         console.log(JSON.stringify({
           precisionOnlyCreateFallback,
@@ -3212,7 +3284,7 @@ async function run() {
     },
     midErrorPct: midErr != null ? midErr * 100 : null,
     investment,
-    totalInvestment: cloneBatch.totalInvestment,
+    totalInvestment: cloneBatch.finalTotalInvestment ?? cloneBatch.totalInvestment,
     unusedInvestment: cloneBatch.unusedInvestment,
     cloneCount: createdBotIds.length,
     createdBotIds,
