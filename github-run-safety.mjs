@@ -39,7 +39,7 @@ export async function inspectRecentLiveRunFailures({
   );
   url.searchParams.set("branch", "main");
   url.searchParams.set("status", "completed");
-  url.searchParams.set("per_page", "20");
+  url.searchParams.set("per_page", "100");
 
   const response = await request(url.toString(), {
     method: "GET",
