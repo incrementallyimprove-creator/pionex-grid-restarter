@@ -1905,30 +1905,35 @@ function selfTest() {
   }
 
   const balanceWithFree = {
+    result: true,
     data: { botAccount: { detail: { list: [{ coin: "USDT", free: "12.5", balance: "100" }] } } },
   };
   if (freeQuoteFromBalances(balanceWithFree, "USDT") !== 12.5) {
     throw new Error("self-test free quote must use the explicit free amount");
   }
   const balanceWithoutFree = {
+    result: true,
     data: { botAccount: { detail: { list: [{ coin: "USDT", balance: "100" }] } } },
   };
   if (freeQuoteFromBalances(balanceWithoutFree, "USDT") !== 0) {
     throw new Error("self-test total balance must never be treated as free capital");
   }
   const undocumentedMainAccountOnly = {
+    result: true,
     data: { mainAccount: { detail: { list: [{ coin: "USDT", free: "999" }] } } },
   };
   if (freeQuoteFromBalances(undocumentedMainAccountOnly, "USDT") !== 0) {
     throw new Error("self-test must not spend an undocumented mainAccount balance");
   }
   const traderAccountOnly = {
+    result: true,
     data: { traderAccount: { detail: [{ balances: [{ coin: "USDT", free: "999" }] }] } },
   };
   if (freeQuoteFromBalances(traderAccountOnly, "USDT") !== 0) {
     throw new Error("self-test must not spend manual Futures trader-account balance");
   }
   const conflictingAccountAliases = {
+    result: true,
     data: {
       botAccount: { detail: [{ type: "spot", list: [{ coin: "USDT", free: "12.5" }] }] },
       mainAccount: { detail: { list: [{ coin: "USDT", free: "999" }] } },
@@ -1992,6 +1997,7 @@ const signedGet = (path, query = "") => pionex("GET", path, query, "", true);
 const publicGet = (path, query = "") => pionex("GET", path, query, "", false);
 const signedPost = (path, bodyObj) => pionex("POST", path, "", JSON.stringify(bodyObj), true);
 function freeQuoteFromBalances(bal, quote) {
+  if (bal?.result !== true) return 0;
   let free = 0;
   // Futures Grid robots draw from Pionex's Bot/Spot (Primary) account.
   // Do not substitute mainAccount aliases or traderAccount (manual Futures):
@@ -2030,6 +2036,7 @@ async function resolveCurrentPrice(base, quote) {
   for (const sym of symbols) {
     try {
       const tick = await publicGet("/api/v1/market/tickers", `symbol=${encodeURIComponent(sym)}`);
+      if (tick?.result !== true) continue;
       const row =
         tick?.data?.tickers?.[0] ||
         tick?.tickers?.[0] ||
@@ -2050,6 +2057,7 @@ async function loadMarketSpec(base, quote) {
   const symbol = `${bare}_${quote}_PERP`;
   try {
     const info = await publicGet("/api/v1/common/symbols", `symbols=${symbol}`);
+    if (info?.result !== true) throw new Error("Pionex symbol response missing result:true");
     const row = info?.data?.symbols?.[0];
     if (row) {
       return {
@@ -2070,7 +2078,7 @@ function actorMeta() {
 }
 
 function extractFuturesGridOrderData(response) {
-  if (!response || typeof response !== "object" || response.result === false) return null;
+  if (!response || typeof response !== "object" || response.result !== true) return null;
   const candidates = [
     response?.data?.buOrderData,
     response?.data?.data?.buOrderData,
@@ -2259,6 +2267,9 @@ async function verifyCreatedStopConfiguration(buOrderId, expected, maxAttempts =
         "/api/v1/bot/orders/futuresGrid/order",
         `buOrderId=${buOrderId}`,
       );
+      if (response?.result !== true) {
+        throw new Error("Pionex created-order detail response missing result:true");
+      }
       lastActual = extractFuturesGridOrderData(response);
       const verification = verifyPersistedStopConfiguration(lastActual, expected);
       attempts.push({
@@ -2290,6 +2301,9 @@ async function loadFuturesDetail(buOrderId) {
     "/api/v1/bot/orders/futuresGrid/order",
     `buOrderId=${encodeURIComponent(buOrderId)}`,
   );
+  if (response?.result !== true) {
+    throw new Error("Authoritative finished-order detail response missing result:true");
+  }
   const detail = extractFuturesGridOrderData(response);
   if (!detail || typeof detail !== "object" || Array.isArray(detail)) {
     throw new Error("Authoritative finished-order detail is unavailable; refusing to evaluate summary-only profitability");
