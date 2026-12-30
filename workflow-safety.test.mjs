@@ -306,8 +306,12 @@ assert.match(botOrderSource, /status === BOT_ORDER_STATUS\.FINISHED \? "closeTim
   "finished and running order pages must use their respective timestamps");
 assert.doesNotMatch(restarterSource, /(?:signedPost|signedGet)\s*\([^)]*adjustParams/i,
   "the restarter must not attempt to modify leverage on running bots");
-assert.match(clonePlannerSource, /BTC\/USDT[\s\S]*ETH\/USDT[\s\S]*BNB\/USDT[\s\S]*ETH\/BTC/,
-  "the planner must encode Pionex's documented no-pair-limit markets");
+assert.match(clonePlannerSource, /ADA\/USDT[\s\S]*BNB\/USDT[\s\S]*DOGE\/USDT[\s\S]*SOL\/USDT[\s\S]*XRP\/USDT/,
+  "the planner must encode the current Pionex 20-bot USDT pair list");
+assert.match(clonePlannerSource, /UNKNOWN_PAIR_LIMIT_PAIRS/,
+  "markets without an exact published maximum must use the conservative 20-clone fallback");
+assert.match(clonePlannerSource, /return 5;/,
+  "other pair markets must retain the conservative five-bot pair cap");
 assert.match(clonePlannerSource, /bufferBps/,
   "the 10% buffer must be a parameterized exact-decimal planner rule");
 assert.match(githubRunSafetySource, /https:\/\/api\.github\.com/,
