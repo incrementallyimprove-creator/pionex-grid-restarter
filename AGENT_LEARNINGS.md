@@ -375,15 +375,16 @@ code verification.
 
 ## 16. Current Pionex pair limits and failed-run guard coverage (2026-12-30)
 
-A red-team review compared the implemented pair table with Pionex's current
-bot-count guide, last updated August 25, 2026. The earlier 2024 Futures Grid
-FAQ mapping is no longer the best current reference. The current guide lists
-ADA/USDT, BNB/USDT, DOGE/USDT, SOL/USDT and XRP/USDT at up to 20 running bots
-per pair; BTC/ETH perpetual markets have broader limits but no exact public
-number; other pairs can be limited to five. The code now uses 20 for the five
-named USDT markets, the conservative 20 fallback for BTC/ETH markets whose
-exact ceiling is unspecified, and five for other pairs. Do not treat
-"broader limits" as proof of a number above 20.
+The previous red-team revision misclassified a generic 2021 grid-bot
+article as a current Futures Grid pair-limit source. It is not product-specific
+and must not drive the Futures Grid pair table. The code was reverted to the
+dedicated Pionex Futures Grid Bot FAQ (published May 10, 2024): BTC/USDT,
+ETH/USDT, BNB/USDT and ETH/BTC have no published pair-specific cap; other coin
+pairs are limited to five. Apply the conservative 20-clone fallback to the
+four no-cap pairs, never unlimited capacity. Use five for other pairs. The
+dedicated FAQ is more recent and more product-specific than the conflicting
+2023 Futures Grid Neutral article; live checkParams validation remains
+authoritative.
 
 The 10-minute cross-run guard now requests 100 completed workflow runs rather
 than 20 and fails closed on malformed workflow-run entries. Tests cover a
@@ -391,8 +392,7 @@ failure among the 100 returned runs and malformed history. This does not
 eliminate the residual time-based cooldown gap or replace an exchange
 idempotency key / durable create-intent latch.
 
-Source: https://www.pionex.com/blog/what-is-the-maximum-number-of-grid-separate-trades-i-can-open/
-(Pionex page last updated August 25, 2026).
+Source: https://www.pionex.com/blog/futures-grid-bot-faq/ (published May 10, 2024).
 
 Verification must remain tests-only. Never dispatch the LIVE workflow to
 test these changes; no trading mutation is permitted during code review.
