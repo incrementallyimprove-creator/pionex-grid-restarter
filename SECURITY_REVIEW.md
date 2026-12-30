@@ -131,6 +131,11 @@ accepted clone is verified for persisted strategy settings, leverage,
 investment, margin provenance where applicable, and TP/SL value/type pairs.
 A failed or ambiguous create/verification stops all remaining creates.
 
+Final reconciliation paginates the running-order list up to the shared
+100-page reader ceiling. Each created ID must either be visible as running or
+have a verified `finished` status from its per-order detail response; the
+restarter does not scan the account's unbounded finished-order history.
+
 A read-only GitHub Actions history guard now checks recent failed LIVE runs.
 It uses only `actions:read`, blocks creation for 10 minutes after a failed
 LIVE run, and fails closed if the history API cannot be checked. The guard is
