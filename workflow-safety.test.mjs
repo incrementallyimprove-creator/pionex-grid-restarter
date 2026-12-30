@@ -314,8 +314,12 @@ assert.match(restarterSource, /info\?\.result !== true/,
   "market metadata must require an explicitly successful public API response");
 assert.match(restarterSource, /response\?\.result !== true/,
   "order detail verification must require an explicitly successful Pionex response");
-assert.match(restarterSource, /raw\?\.result === true && Boolean\(order\.buOrderId\)/,
+assert.match(restarterSource, /function isConfirmedCreateAck\(raw\)[\s\S]*raw\?\.result === true && Boolean\(order\?\.buOrderId\)/,
   "a create acknowledgement must contain result:true and a bot order ID");
+assert.match(restarterSource, /const ok = isConfirmedCreateAck\(raw\)/,
+  "the live create loop must use the tested acknowledgement predicate");
+assert.match(restarterSource, /expected\.buOrderId != null/,
+  "persisted detail must reject a mismatched returned order ID when provided");
 assert.match(restarterSource, /investmentFrom: "USER"/,
   "every clone must verify user-funded investment provenance");
 assert.match(restarterSource, /finalOrderVisibility/,
