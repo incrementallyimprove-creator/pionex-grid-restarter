@@ -1111,7 +1111,7 @@ function selfTest() {
     row: 20,
     leverage: 3,
     quoteInvestment: "100",
-    extraMargin: false,
+    extraMargin: "0",
     investmentFrom: "USER",
   };
   const correctlyPersistedClone = verifyPersistedStopConfiguration({
@@ -2310,27 +2310,17 @@ function verifyPersistedStopConfiguration(actual, expected) {
     });
   }
   if (expected.extraMargin != null) {
+    // The create API defines extraMargin as an amount string, not a boolean.
+    const expectedExtraMargin = toNum(expected.extraMargin);
     const actualExtraMargin = actual?.extraMargin ?? actual?.extra_margin;
-    const normalizedExtraMargin = typeof actualExtraMargin === "boolean"
-      ? actualExtraMargin
-      : String(actualExtraMargin ?? "").trim().toLowerCase();
-    const actualExtraMarginIsFalse = normalizedExtraMargin === false ||
-      normalizedExtraMargin === "false" ||
-      normalizedExtraMargin === "0" ||
-      (toNum(actualExtraMargin) === 0);
-    const actualExtraMarginIsTrue = normalizedExtraMargin === true ||
-      normalizedExtraMargin === "true" ||
-      normalizedExtraMargin === "1" ||
-      (toNum(actualExtraMargin) === 1);
+    const actualExtraMarginAmount = toNum(actualExtraMargin);
     checks.push({
       field: "extraMargin",
       expected: expected.extraMargin,
       actual: actualExtraMargin ?? null,
-      passed: expected.extraMargin === false
-        ? actualExtraMarginIsFalse
-        : expected.extraMargin === true
-          ? actualExtraMarginIsTrue
-          : false,
+      passed: expectedExtraMargin != null &&
+        actualExtraMarginAmount != null &&
+        actualExtraMarginAmount === expectedExtraMargin,
     });
   }
   return {
@@ -2683,6 +2673,8 @@ async function run() {
       trend,
       leverage,
       quoteInvestment: investment,
+      extraMargin: "0",
+      investmentFrom: "USER",
       profitStopType,
       profitStop,
       profitStopDelay: Number(d.profitStopDelay) || 0,
@@ -2693,8 +2685,6 @@ async function run() {
       ...(lossStopType === "price_limit" ? { lossStopLimitPrice } : {}),
     };
     if (isCoinMargined) {
-      buOrderData.extraMargin = "0";
-      buOrderData.investmentFrom = "USER";
       buOrderData.investCoin = quote;
       buOrderData.cateType = "FUTURE_GRID_COIN_MARGINED";
     }
