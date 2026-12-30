@@ -114,6 +114,16 @@ assert.throws(
   /AUTH_ERROR.*permission denied/,
 );
 assert.throws(
+  () => parseBotOrderPage({ result: true, data: { results: {} } }),
+  /Unexpected Pionex bot-order results shape/,
+  "an empty object must not be mistaken for an empty order list",
+);
+assert.throws(
+  () => parseBotOrderPage({ data: { results: [] } }),
+  /missing explicit result:true/,
+  "a missing success flag must not be interpreted as a valid empty order list",
+);
+assert.throws(
   () => parseBotOrderPage({ result: true, data: { results: { unexpected: "shape" } } }),
   /Unexpected Pionex bot-order results shape/,
 );
