@@ -285,6 +285,12 @@ assert.match(restarterSource, /PARTIAL BOT BATCH CREATED/,
   "partial batch creation must be reported distinctly");
 assert.match(restarterSource, /createdBotIds/,
   "the batch must track accepted create IDs to avoid treating its own clones as external bots");
+assert.match(restarterSource, /finishedVerifiedIds/,
+  "a clone that finishes during the batch must be reconciled using its verified order-detail status");
+assert.match(restarterSource, /finalOrderVisibility/,
+  "success must require final reconciliation of every created clone");
+assert.match(restarterSource, /maxPages: 100/,
+  "intra-batch and final running-order checks must paginate beyond the first page");
 assert.doesNotMatch(restarterSource, /(?:signedPost|signedGet)\s*\([^)]*adjustParams/i,
   "the restarter must not attempt to modify leverage on running bots");
 assert.match(clonePlannerSource, /BTC\/USDT[\s\S]*ETH\/USDT[\s\S]*BNB\/USDT[\s\S]*ETH\/BTC/,
