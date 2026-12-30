@@ -216,3 +216,41 @@ a durable idempotency key or create-intent latch.
 No live trading workflow was dispatched. All changes remain subject to the
 tests-only workflow; no live Pionex create/modify/cancel operation is used for
 verification.
+
+
+## 2026-12-30 follow-up — authoritative balance source and explicit API success
+
+The Pionex Wallet API's current balancesFull schema distinguishes botAccount
+(Bot/Spot account) from traderAccount (manual Futures account). Pionex's
+Futures Grid help also states that Futures Grid robot strategies use the
+Primary/Main account rather than the separate manual Futures account. The
+prior parser accepted undocumented mainAccount and accounts aliases and
+scanned arbitrary categories. That could select funds from a different
+account/category than the one the bot create flow can spend.
+
+The parser now requires result:true, the documented
+data.botAccount.detail[] shape, category type=spot, and an explicit free or
+available amount. It never uses total balance, undocumented account aliases,
+non-spot categories, or the manual Futures traderAccount. If the schema is
+missing, malformed, or unsuccessful, spendable capital is zero and the
+workflow skips.
+
+The same explicit-success requirement now applies to live ticker and symbol
+reads, finished/created order details, and create acknowledgements. A create
+is accepted only when the response has result:true and a bot order ID. A
+missing success flag, even with an ID-like field, is treated as ambiguous:
+the batch stops, exits nonzero and activates the existing cooldown. The
+existing no-retry rule remains.
+
+Persisted clone verification now also checks the returned base/quote pair,
+investmentFrom=USER, and extraMargin equal to false/zero. This closes a gap
+where a clone could have correct leverage/grid/TP/SL but a different pair,
+funding provenance or margin-reservation setting.
+
+Sources:
+- https://github.com/pionex-official/pionex-open-api/blob/main/openapi_wallet.yaml
+- https://www.pionex.com/blog/pionex_neutral_futures_grid/
+- https://www.pionex.com/docs/api-docs/bot-api/general-info/basic-info
+
+All new paths have offline self-test / workflow-safety coverage. No live
+trading workflow was dispatched and no trading mutation was performed.
