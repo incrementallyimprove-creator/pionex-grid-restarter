@@ -36,6 +36,8 @@ jobs:
           node settlement-accounting.test.mjs
           node pionex-account-config.test.mjs
           node investment-cap.test.mjs
+          node --check clone-batch-planner.mjs
+          node --check github-run-safety.mjs
           node clone-batch-planner.test.mjs
           node github-run-safety.test.mjs
           node pionex-account-enabled.test.mjs
