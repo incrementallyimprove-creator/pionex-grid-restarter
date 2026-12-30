@@ -184,7 +184,15 @@ jobs:
             elif [ ! -f run-result.txt ]; then
               echo "**Result:** No restarter output was produced; inspect the preceding step status."
             elif [ "$RESTARTER_OUTCOME" != "success" ]; then
-              echo "**Result:** Restarter exited unsuccessfully. The clone batch may be partial or ambiguous; reconcile Pionex running and recent finished orders before any retry."
+              if grep -qE '^[[:space:]]{2}"message":[[:space:]]*"BOT CREATED BUT.*NOT VERIFIED' run-result.txt; then
+                echo "**Result:** Bot creation was accepted, but persisted strategy, leverage, investment, TP/SL settings or final visibility were not verified. Treat this as an urgent protection failure and inspect Pionex immediately."
+              elif grep -qE '^[[:space:]]{2}"message":[[:space:]]*"PARTIAL BOT BATCH CREATED' run-result.txt; then
+                echo "**Result:** Only part of the planned clone batch was created. Reconcile Pionex running and recent finished orders before any retry."
+              elif grep -qE '^[[:space:]]{2}"message":[[:space:]]*"CREATE OUTCOME UNKNOWN' run-result.txt; then
+                echo "**Result:** Create outcome is ambiguous; no automatic retry was made. Reconcile Pionex orders before any retry."
+              else
+                echo "**Result:** Restarter exited unsuccessfully. The clone batch may be partial or ambiguous; reconcile Pionex running and recent finished orders before any retry."
+              fi
             else
               if grep -qiE 'BOT CREATED BUT.*NOT VERIFIED|STOP CONFIGURATION NOT VERIFIED' run-result.txt; then
                 echo "**Result:** Bot creation was accepted, but persisted strategy, leverage, investment, TP/SL settings were not verified. Treat this as an urgent protection failure; inspect the order before relying on it."
