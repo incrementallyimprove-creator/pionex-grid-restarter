@@ -263,6 +263,8 @@ from offline tests.
 
 ## 13. Multi-clone Futures Grid deployment (2026-12-30)
 
+> Initial implementation notes; superseded by section 15 for clone-limit fallback and leverage-reduction reserve behavior.
+
 The Pionex Futures Grid FAQ documents no pair-count ceiling for BTC/USDT,
 ETH/USDT, BNB/USDT and ETH/BTC, and a five-running-bot ceiling for other coin
 pairs. It also documents actual-investment thresholds: more than 50 USDT per
@@ -328,3 +330,44 @@ workflow run, or a clearly identified user-provided incident record. Include:
 When a previously open issue is fixed, update its status with the commit or PR
 and the tests that prove it. Do not silently rewrite an unresolved incident as
 solved.
+
+
+## 15. Preflight clone capacity and persistent leverage-reduction reserve (2026-12-30)
+
+The earlier clone planner treated a missing published pair-count ceiling as
+unlimited and applied a 10% per-bot exchange-maximum haircut only at 1x. That
+did not match the clarified operating rule and could allow too many planned
+clones or fail to preserve a capital reserve at intermediate leverage levels.
+
+The planner now uses a known pair-specific limit when accurately established;
+when no reliable limit exists, it assumes 20 simultaneous clones. This is a
+conservative planning fallback, not a claim about Pionex's actual global
+maximum. Existing documented five-bot pair limits remain lower and take
+precedence. Pionex's >20/>50 investment thresholds remain applicable only
+when a reliably known capacity exceeds 20 and quote-to-USDT conversion is
+available.
+
+Capacity exhaustion activates a persistent leverageReductionActivated state
+before any create. The deployable budget becomes 90% of the original available
+capital and remains 90% through every subsequent leverage probe. The reserve
+is calculated from available capital, not from the exchange's per-bot maximum.
+The planner re-queries exchange bounds at each lower leverage and selects the
+first (highest) leverage whose maximum fits the deployable budget within the
+applicable clone limit. If minimum leverage is already selected or is reached
+while aggregate capacity remains insufficient, the planner uses no more than
+the exchange's aggregate maximum and leaves the additional capital idle; the
+uninvested amount remains at least 10%.
+
+The whole plan remains preflight-only: no create request is permitted until
+clone count, common leverage, per-clone investment, exact exchange bounds,
+spending precision and full-amount validation agree. All clones use one
+leverage; no live bot is adjusted. The existing sequential create, per-clone
+verification, newest-page checks, final reconciliation, and ambiguous-create
+no-retry safeguards remain unchanged.
+
+Regression tests cover the exact 10% reserve at intermediate leverage,
+repeated leverage reductions, a 1x template, a 1x capacity ceiling, unknown
+pair fallback, known higher limits, account-tier boundaries, decimal precision,
+and invalid inputs. Verification must use the tests-only workflow; never
+dispatch the live trading workflow. No live Pionex mutation is allowed for
+code verification.
