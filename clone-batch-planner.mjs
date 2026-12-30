@@ -116,6 +116,14 @@ export function planFuturesGridCloneBatch({
   ) {
     return { action: "skip", reason: "invalid or non-positive exchange investment bounds" };
   }
+  if (minimumUnits > maximumUnits) {
+    return {
+      action: "skip",
+      reason: "exchange minimum investment exceeds the exchange maximum investment",
+      minimumInvestment: fromUnits(minimumUnits, decimals),
+      maximumInvestment: fromUnits(maximumUnits, decimals),
+    };
+  }
   if (availableUnits < minimumUnits) {
     return {
       action: "skip",
@@ -208,7 +216,6 @@ export function planFuturesGridCloneBatch({
     }
   }
 
-  const countBig = BigInt(cloneCount);
   if (perCloneUnits < minimumUnits || perCloneUnits <= 0n) {
     const fullCount = availableUnits / maximumUnits;
     if (fullCount <= 0n) {
