@@ -109,11 +109,12 @@ export function parseBotOrderPage(response) {
   return { results, nextPageToken: token || null };
 }
 
-function ordersNewestFirst(orders) {
+function ordersNewestFirst(orders, status) {
   if (!orders.length) return null;
-  // Finished orders must carry an actual close timestamp. Mixing createTime
-  // with closeTime can invert ordering and select the wrong template.
-  const times = orders.map((order) => Number(order?.closeTime));
+  // Finished orders are ordered by closeTime; running orders by createTime.
+  // Never substitute one timestamp for the other.
+  const timeField = status === BOT_ORDER_STATUS.FINISHED ? "closeTime" : "createTime";
+  const times = orders.map((order) => Number(order?.[timeField]));
   if (times.some((time) => !Number.isFinite(time) || time <= 0)) return null;
   if (times.length < 2) return true;
   return times.every((time, index) => index === 0 || times[index - 1] >= time);
@@ -125,8 +126,8 @@ export async function fetchBotOrders(status, requestFn, options = {}) {
   }
   if (typeof requestFn !== "function") throw new Error("fetchBotOrders requires a request function");
 
-  // Both production callers need the newest bot, not the entire account history.
-  // Pionex returns the newest orders first; validate the first page timestamps.
+  // Default to the newest page for lightweight guards. Callers that need a
+  // complete running-order inventory explicitly request more pages.
   const requestedPages = Number.isInteger(options.maxPages) ? options.maxPages : 1;
   const maxPages = Math.max(1, Math.min(MAX_ORDER_PAGES, requestedPages));
   const orders = [];
@@ -155,7 +156,7 @@ export async function fetchBotOrders(status, requestFn, options = {}) {
     }
 
     if (!parsed.nextPageToken) {
-      return { orders, pages: page, hasMore: false, newestFirst: ordersNewestFirst(orders) };
+      return { orders, pages: page, hasMore: false, newestFirst: ordersNewestFirst(orders, status) };
     }
     if (parsed.nextPageToken === pageToken || seenTokens.has(parsed.nextPageToken)) {
       throw new Error("Pionex bot-order pagination repeated a pageToken; refusing an incomplete list");
