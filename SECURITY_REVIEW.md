@@ -245,10 +245,18 @@ investmentFrom=USER, and extraMargin equal to false/zero. This closes a gap
 where a clone could have correct leverage/grid/TP/SL but a different pair,
 funding provenance or margin-reservation setting.
 
+The official Bot API schema uses extraMargin as a string amount on create,
+while checkParams uses extra_margin as a boolean. The create request now sends
+extraMargin="0" and investmentFrom="USER" explicitly; persisted verification
+compares the returned extraMargin amount to zero. This avoids confusing the
+two API fields. The Bot API documentation labels the API as Beta, so schema
+changes remain a residual exchange dependency; unknown responses fail closed.
+
 Sources:
 - https://github.com/pionex-official/pionex-open-api/blob/main/openapi_wallet.yaml
 - https://www.pionex.com/blog/pionex_neutral_futures_grid/
 - https://www.pionex.com/docs/api-docs/bot-api/general-info/basic-info
+- https://github.com/pionex-official/pionex-open-api/blob/main/openapi_bot.yaml
 
 All new paths have offline self-test / workflow-safety coverage. No live
 trading workflow was dispatched and no trading mutation was performed.
