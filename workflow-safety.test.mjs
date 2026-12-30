@@ -300,8 +300,10 @@ assert.match(restarterSource, /\["quote", expected\.quote, actual\?\.quote\]/,
   "persisted clone verification must confirm the returned quote pair");
 assert.match(restarterSource, /field: "extraMargin"/,
   "persisted clone verification must confirm the requested no-extra-margin setting");
-assert.match(restarterSource, /extraMargin: false/,
-  "every clone must be submitted and verified with extra margin disabled");
+assert.match(restarterSource, /const buildCreateBuOrderData = \(\) => \{[\s\S]*extraMargin: "0"/,
+  "every Futures Grid create request must send the API-defined zero extra-margin amount");
+assert.match(restarterSource, /expectedCloneConfiguration = \{[\s\S]*extraMargin: "0"/,
+  "every clone must verify the persisted zero extra-margin amount");
 assert.match(restarterSource, /bal\?\.result !== true/,
   "capital must only be read from an explicitly successful Pionex balance response");
 assert.match(restarterSource, /bal\?\.data\?\.botAccount\?\.detail/,
