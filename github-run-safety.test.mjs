@@ -66,13 +66,33 @@ const cancelledRun = await inspectRecentLiveRunFailures({
 });
 assert.equal(cancelledRun.blocked, true);
 
-const invalidTimestamp = await inspectRecentLiveRunFailures({
-  ...base,
-  request: async () => mockResponse([
-    { id: 998, event: "workflow_dispatch", status: "completed", conclusion: "failure", updated_at: "not-a-date" },
-  ]),
-});
-assert.equal(invalidTimestamp.blocked, true);
+await assert.rejects(
+  () => inspectRecentLiveRunFailures({
+    ...base,
+    request: async () => mockResponse([
+      { id: 998, event: "workflow_dispatch", status: "completed", conclusion: "failure", updated_at: "not-a-date" },
+    ]),
+  }),
+  /malformed workflow run/,
+);
+await assert.rejects(
+  () => inspectRecentLiveRunFailures({
+    ...base,
+    request: async () => mockResponse([
+      { id: 998, event: "workflow_dispatch", status: "completed", updated_at: "2026-12-30T11:59:00Z" },
+    ]),
+  }),
+  /malformed workflow run/,
+);
+await assert.rejects(
+  () => inspectRecentLiveRunFailures({
+    ...base,
+    request: async () => mockResponse([
+      { id: 998, event: "workflow_dispatch", status: "completed", conclusion: "failure" },
+    ]),
+  }),
+  /malformed workflow run/,
+);
 
 await assert.rejects(
   () => inspectRecentLiveRunFailures({ ...base, token: "", request: async () => mockResponse([]) }),
