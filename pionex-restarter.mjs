@@ -3256,6 +3256,63 @@ async function run() {
     }
   }
 
+  let finalOrderVisibility;
+  try {
+    const [finalRunningResult, finalFinishedResult] = await Promise.all([
+      fetchBotOrders(BOT_ORDER_STATUS.RUNNING, pionex),
+      fetchBotOrders(BOT_ORDER_STATUS.FINISHED, pionex),
+    ]);
+    const visibleIds = new Set(
+      [...finalRunningResult.orders, ...finalFinishedResult.orders]
+        .map((item) => item?.buOrderId)
+        .filter(Boolean)
+        .map(String),
+    );
+    const missingCreatedIds = createdBotIds.filter((id) => !visibleIds.has(String(id)));
+    const createdIdSet = new Set(createdBotIds.map(String));
+    const unexpectedRunningAfterBatch = finalRunningResult.orders.filter((item) =>
+      !item?.buOrderId || !createdIdSet.has(String(item.buOrderId))
+    );
+    finalOrderVisibility = {
+      runningOrderCount: finalRunningResult.orders.length,
+      finishedOrderCount: finalFinishedResult.orders.length,
+      missingCreatedIds,
+      unexpectedRunningCount: unexpectedRunningAfterBatch.length,
+      runningListComplete: !finalRunningResult.hasMore,
+      finishedListComplete: !finalFinishedResult.hasMore,
+    };
+    if (
+      finalRunningResult.hasMore ||
+      finalFinishedResult.hasMore ||
+      missingCreatedIds.length > 0 ||
+      unexpectedRunningAfterBatch.length > 0
+    ) {
+      return {
+        message: "BOT CREATED BUT RUNNING-ORDER VISIBILITY NOT VERIFIED — batch complete but exchange order-list reconciliation is incomplete",
+        pair: `${base}_${quote}`,
+        createdBotCount: createdBotIds.length,
+        intendedCloneCount: cloneBatch.cloneCount,
+        createdBotIds,
+        finalOrderVisibility,
+        cloneBatch,
+        leverageFallback,
+        cloneVerifications,
+      };
+    }
+  } catch (error) {
+    return {
+      message: "BOT CREATED BUT RUNNING-ORDER VISIBILITY NOT VERIFIED — final exchange order-list check failed",
+      pair: `${base}_${quote}`,
+      createdBotCount: createdBotIds.length,
+      intendedCloneCount: cloneBatch.cloneCount,
+      createdBotIds,
+      finalOrderVisibilityError: error?.message || String(error),
+      cloneBatch,
+      leverageFallback,
+      cloneVerifications,
+    };
+  }
+
   const createdTop = lastOrder?.buOrderData?.top || top;
   const createdBottom = lastOrder?.buOrderData?.bottom || bottom;
   return {
@@ -3308,6 +3365,7 @@ async function run() {
     resolvedStops,
     stopConfigVerification: lastStopConfigVerification,
     cloneVerifications,
+    finalOrderVisibility,
     note: BOT_NOTE,
     buOrderId: lastOrder?.buOrderId || null,
     status: lastOrder?.status || null,
