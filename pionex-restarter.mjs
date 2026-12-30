@@ -1132,6 +1132,52 @@ function selfTest() {
   if (!correctlyPersistedClone.verified) {
     throw new Error(`self-test must accept exact pair and no-extra-margin persisted settings: ${JSON.stringify(correctlyPersistedClone)}`);
   }
+  const matchingOrderIdClone = verifyPersistedStopConfiguration({
+    buOrderId: "order-123",
+    base: "BTC",
+    quote: "USDT",
+    gridType: "arithmetic",
+    trend: "long",
+    row: 20,
+    leverage: 3,
+    quoteInvestment: "100",
+    extraMargin: "0",
+    investmentFrom: "USER",
+    profitStopType: "profit_ratio",
+    profitStop: "0.0015",
+    lossStopType: "profit_ratio",
+    lossStop: "-0.51",
+  }, { ...expectedPersistedClone, buOrderId: "order-123" });
+  if (!matchingOrderIdClone.verified) {
+    throw new Error("self-test must accept a matching returned order ID");
+  }
+  const mismatchedOrderIdClone = verifyPersistedStopConfiguration({
+    buOrderId: "order-999",
+    base: "BTC",
+    quote: "USDT",
+    gridType: "arithmetic",
+    trend: "long",
+    row: 20,
+    leverage: 3,
+    quoteInvestment: "100",
+    extraMargin: "0",
+    investmentFrom: "USER",
+    profitStopType: "profit_ratio",
+    profitStop: "0.0015",
+    lossStopType: "profit_ratio",
+    lossStop: "-0.51",
+  }, { ...expectedPersistedClone, buOrderId: "order-123" });
+  if (mismatchedOrderIdClone.verified) {
+    throw new Error("self-test must reject persisted details for a different order ID");
+  }
+  if (!isConfirmedCreateAck({ result: true, data: { buOrderId: "order-123" } })) {
+    throw new Error("self-test must accept a confirmed create acknowledgement");
+  }
+  if (isConfirmedCreateAck({ data: { buOrderId: "order-123" } }) ||
+      isConfirmedCreateAck({ result: false, data: { buOrderId: "order-123" } })) {
+    throw new Error("self-test must reject create acknowledgements without result:true");
+  }
+
   const unexpectedMarginClone = verifyPersistedStopConfiguration({
     base: "BTC",
     quote: "USDT",
@@ -2216,6 +2262,17 @@ function verifyPersistedStopConfiguration(actual, expected) {
       passed: String(actualValue ?? "").toUpperCase() === String(expectedValue).toUpperCase(),
     });
   }
+  if (expected.buOrderId != null) {
+    const actualId = actual?.buOrderId ?? actual?.orderId ?? actual?.id;
+    if (actualId != null) {
+      checks.push({
+        field: "buOrderId",
+        expected: expected.buOrderId,
+        actual: actualId,
+        passed: String(actualId) === String(expected.buOrderId),
+      });
+    }
+  }
   const optionalNumericChecks = [
     ["top", expected.top, actual?.top],
     ["bottom", expected.bottom, actual?.bottom],
@@ -2340,6 +2397,11 @@ function samePair(a, b) {
     String(a?.base || "").toUpperCase() === String(b?.base || "").toUpperCase() &&
     String(a?.quote || "").toUpperCase() === String(b?.quote || "").toUpperCase()
   );
+}
+
+function isConfirmedCreateAck(raw) {
+  const order = raw?.data || raw || {};
+  return raw?.result === true && Boolean(order?.buOrderId);
 }
 
 function isTransientCreateError(raw) {
@@ -3350,7 +3412,7 @@ async function run() {
     const order = raw?.data || raw || {};
     // The Pionex API envelope defines result:boolean. An order ID without an
     // explicit result:true is not a confirmed create acknowledgement.
-    const ok = raw?.result === true && Boolean(order.buOrderId);
+    const ok = isConfirmedCreateAck(raw);
     if (!ok) {
       const reason = exchangeReason(raw, checkRaw);
       if (raw?.result !== false) {
@@ -3396,6 +3458,7 @@ async function run() {
     lastRaw = raw;
     const expectedCloneConfiguration = {
       ...resolvedStops,
+      buOrderId: order.buOrderId,
       base,
       quote,
       top,
