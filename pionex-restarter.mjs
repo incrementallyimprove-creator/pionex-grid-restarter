@@ -3258,32 +3258,38 @@ async function run() {
 
   let finalOrderVisibility;
   try {
-    const [finalRunningResult, finalFinishedResult] = await Promise.all([
-      fetchBotOrders(BOT_ORDER_STATUS.RUNNING, pionex),
-      fetchBotOrders(BOT_ORDER_STATUS.FINISHED, pionex),
-    ]);
-    const visibleIds = new Set(
-      [...finalRunningResult.orders, ...finalFinishedResult.orders]
+    const finalRunningResult = await fetchBotOrders(BOT_ORDER_STATUS.RUNNING, pionex);
+    const runningIds = new Set(
+      finalRunningResult.orders
         .map((item) => item?.buOrderId)
         .filter(Boolean)
         .map(String),
     );
-    const missingCreatedIds = createdBotIds.filter((id) => !visibleIds.has(String(id)));
+    const finishedVerifiedIds = new Set(
+      cloneVerifications
+        .filter((item) => item.verified &&
+          String(item.status || "").toLowerCase() === BOT_ORDER_STATUS.FINISHED)
+        .map((item) => createdBotIds[item.cloneIndex - 1])
+        .filter(Boolean)
+        .map(String),
+    );
+    const missingCreatedIds = createdBotIds.filter((id) =>
+      !runningIds.has(String(id)) && !finishedVerifiedIds.has(String(id))
+    );
     const createdIdSet = new Set(createdBotIds.map(String));
     const unexpectedRunningAfterBatch = finalRunningResult.orders.filter((item) =>
       !item?.buOrderId || !createdIdSet.has(String(item.buOrderId))
     );
     finalOrderVisibility = {
       runningOrderCount: finalRunningResult.orders.length,
-      finishedOrderCount: finalFinishedResult.orders.length,
+      finishedDetailVerifiedCount: finishedVerifiedIds.size,
       missingCreatedIds,
       unexpectedRunningCount: unexpectedRunningAfterBatch.length,
       runningListComplete: !finalRunningResult.hasMore,
-      finishedListComplete: !finalFinishedResult.hasMore,
+      everyCreatedIdReconciled: missingCreatedIds.length === 0,
     };
     if (
       finalRunningResult.hasMore ||
-      finalFinishedResult.hasMore ||
       missingCreatedIds.length > 0 ||
       unexpectedRunningAfterBatch.length > 0
     ) {
