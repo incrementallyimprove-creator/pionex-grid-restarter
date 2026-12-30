@@ -6,19 +6,17 @@ same-parameter clone batch before submitting the first create request.
 
 ## Pair limits: known value first, conservative fallback otherwise
 
-Pionex's current [bot-count guide](https://www.pionex.com/blog/what-is-the-maximum-number-of-grid-separate-trades-i-can-open/)
-(last updated August 25, 2026) supersedes the older 2024 FAQ mapping. It lists
-up to **20 running bots per pair** for ADA/USDT, BNB/USDT, DOGE/USDT, SOL/USDT
-and XRP/USDT. It describes BTC and ETH perpetual pairs as having broader limits
-but does not state an exact ceiling. Other pairs can be limited to **five**
-running bots per pair.
+The dedicated Pionex [Futures Grid Bot FAQ](https://www.pionex.com/blog/futures-grid-bot-faq/)
+(published May 10, 2024) states that BTC/USDT, ETH/USDT, BNB/USDT and ETH/BTC
+have no published pair-specific cap, while other coin pairs are limited to
+**five running bots per pair**.
 
-The planner uses those five named USDT pair limits as 20, uses five for other
-pairs, and applies a conservative maximum of **20 simultaneous clones** to
-BTC/USDT, ETH/USDT and ETH/BTC whose exact published ceiling is unspecified.
-Unknown markets also default to 20; absence of a published limit is never
-interpreted as unlimited capacity. The 20-clone fallback is a planning
-ceiling, not a claim that Pionex's actual account-wide maximum is 20.
+For the four no-cap pairs, the planner applies the user's conservative
+**20-clone fallback**; it never interprets "no limit" as unlimited capacity.
+For every other pair, it uses the published five-bot cap. This is intentionally
+conservative because the FAQ does not publish an exact higher ceiling for
+those four markets. Pionex's live checkParams validation remains authoritative
+and can impose stricter account-specific limits.
 
 Available capital is read only from the documented balancesFull response
 data.botAccount.detail[] category with type=spot and an explicit free or
