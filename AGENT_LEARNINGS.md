@@ -433,3 +433,32 @@ Sources:
 - https://github.com/pionex-official/pionex-open-api/blob/main/openapi_bot.yaml
 
 Verification remains tests-only. Do not manually dispatch the live workflow.
+
+## 2026-12-30 follow-up — fail-safe workflow outcome reporting
+
+A red-team review found that the reusable account workflow's success classifier
+used the broad pattern `created.*bot`. That pattern also matched the JSON field
+`createdBotCount`, which is present in failure and partial-batch results,
+including a zero count. As a result, a failed create could be publicly reported
+as though every planned clone had been created and verified. This was an
+observability defect, not proof that the underlying create operation succeeded.
+
+The workflow now reads the actual GitHub Actions outcome of the restarter step.
+Any non-zero exit is reported as potentially partial or ambiguous and requires
+Pionex order reconciliation before another attempt. The full-batch success
+message is recognized only from the top-level terminal `BOT CREATED (...)`
+message, not nested fields or prior create acknowledgements. Raw exchange
+message lines are no longer emitted to public Actions logs.
+
+Regression assertions were added to `workflow-safety.test.mjs`. The tests-only
+workflow and zizmor completed successfully on commit
+`3bd62b5069d31df3e42916045660b2b5eb261700` (tests run 52810964151;
+zizmor run 52810964034). No LIVE workflow was dispatched by this review.
+
+Residual environment observation: a naturally triggered account job returned
+Pionex's message that a coin was unavailable for a U.S. IP. This is consistent
+with a hosted-runner egress/geolocation restriction, but the exact network
+egress location and whether the restriction affects other markets are not
+established here. Do not retry around this restriction or change runner
+infrastructure without verifying the permitted operating region and an
+authorized non-U.S. runner. The create path remains fail-closed.
