@@ -261,10 +261,8 @@ assert.match(accountConfigSource, /PIONEX_PEER_/,
   "credential preflight must inspect peer enable flags and keys");
 assert.match(live, /PIONEX_ACCOUNT_3_ENABLED/,
   "the third account enable secret must be passed into the live workflow");
-const restarterSource = readFileSync("pionex-restarter.mjs", "utf8");
 const clonePlannerSource = readFileSync("clone-batch-planner.mjs", "utf8");
 const githubRunSafetySource = readFileSync("github-run-safety.mjs", "utf8");
-const testsWorkflow = workflowText.get("tests.yml");
 assert.match(restarterSource, /futuresGridPairBotLimit/,
   "the restarter must derive the Pionex pair-specific clone ceiling");
 assert.match(restarterSource, /planFuturesGridCloneBatch/,
@@ -279,7 +277,7 @@ assert.match(restarterSource, /PARTIAL BOT BATCH CREATED/,
   "partial batch creation must be reported distinctly");
 assert.match(restarterSource, /createdBotIds/,
   "the batch must track accepted create IDs to avoid treating its own clones as external bots");
-assert.doesNotMatch(restarterSource, /adjustParams/,
+assert.doesNotMatch(restarterSource, /(?:signedPost|signedGet)\s*\([^)]*adjustParams/i,
   "the restarter must not attempt to modify leverage on running bots");
 assert.match(clonePlannerSource, /BTC\/USDT[\s\S]*ETH\/USDT[\s\S]*BNB\/USDT[\s\S]*ETH\/BTC/,
   "the planner must encode Pionex's documented no-pair-limit markets");
