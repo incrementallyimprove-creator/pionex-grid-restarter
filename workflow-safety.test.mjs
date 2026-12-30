@@ -294,6 +294,16 @@ assert.match(restarterSource, /createdBotIds/,
   "the batch must track accepted create IDs to avoid treating its own clones as external bots");
 assert.match(restarterSource, /finishedVerifiedIds/,
   "a clone that finishes during the batch must be reconciled using its verified order-detail status");
+assert.match(restarterSource, /field: "base"/,
+  "persisted clone verification must confirm the returned base pair");
+assert.match(restarterSource, /field: "quote"/,
+  "persisted clone verification must confirm the returned quote pair");
+assert.match(restarterSource, /field: "extraMargin"/,
+  "persisted clone verification must confirm the requested no-extra-margin setting");
+assert.match(restarterSource, /extraMargin: false/,
+  "every clone must be submitted and verified with extra margin disabled");
+assert.match(restarterSource, /investmentFrom: "USER"/,
+  "every clone must verify user-funded investment provenance");
 assert.match(restarterSource, /finalOrderVisibility/,
   "success must require final reconciliation of every created clone");
 assert.equal((restarterSource.match(/maxPages: 100/g) || []).length, 1,
@@ -304,6 +314,10 @@ assert.equal((botOrderSource.match(/ordersNewestFirst\(orders, status\)/g) || []
   "all order-page return paths must validate timestamps using their status");
 assert.match(botOrderSource, /status === BOT_ORDER_STATUS\.FINISHED \? "closeTime" : "createTime"/,
   "finished and running order pages must use their respective timestamps");
+assert.match(botOrderSource, /response\?\.result !== true/,
+  "bot-order lists must require an explicit successful API response");
+assert.match(botOrderSource, /entries\.length === 0\) return null/,
+  "an empty object must not be interpreted as an empty bot-order list");
 assert.doesNotMatch(restarterSource, /(?:signedPost|signedGet)\s*\([^)]*adjustParams/i,
   "the restarter must not attempt to modify leverage on running bots");
 assert.match(clonePlannerSource, /ADA\/USDT[\s\S]*BNB\/USDT[\s\S]*DOGE\/USDT[\s\S]*SOL\/USDT[\s\S]*XRP\/USDT/,
