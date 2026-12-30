@@ -1102,6 +1102,73 @@ function selfTest() {
     throw new Error(`self-test must accept correctly persisted fallback TP/SL pairs: ${JSON.stringify(persistedFallbackPairs)}`);
   }
 
+  const expectedPersistedClone = {
+    ...intendedFallbackPairs,
+    base: "BTC",
+    quote: "USDT",
+    gridType: "arithmetic",
+    trend: "long",
+    row: 20,
+    leverage: 3,
+    quoteInvestment: "100",
+    extraMargin: false,
+    investmentFrom: "USER",
+  };
+  const correctlyPersistedClone = verifyPersistedStopConfiguration({
+    base: "BTC",
+    quote: "USDT",
+    gridType: "arithmetic",
+    trend: "long",
+    row: 20,
+    leverage: 3,
+    quoteInvestment: "100",
+    extraMargin: "0",
+    investmentFrom: "USER",
+    profitStopType: "profit_ratio",
+    profitStop: "0.0015",
+    lossStopType: "profit_ratio",
+    lossStop: "-0.51",
+  }, expectedPersistedClone);
+  if (!correctlyPersistedClone.verified) {
+    throw new Error(`self-test must accept exact pair and no-extra-margin persisted settings: ${JSON.stringify(correctlyPersistedClone)}`);
+  }
+  const unexpectedMarginClone = verifyPersistedStopConfiguration({
+    base: "BTC",
+    quote: "USDT",
+    gridType: "arithmetic",
+    trend: "long",
+    row: 20,
+    leverage: 3,
+    quoteInvestment: "100",
+    extraMargin: "1",
+    investmentFrom: "USER",
+    profitStopType: "profit_ratio",
+    profitStop: "0.0015",
+    lossStopType: "profit_ratio",
+    lossStop: "-0.51",
+  }, expectedPersistedClone);
+  if (unexpectedMarginClone.verified) {
+    throw new Error("self-test must reject persisted extra-margin settings that differ from the create request");
+  }
+  const wrongPairClone = verifyPersistedStopConfiguration({
+    base: "ETH",
+    quote: "USDT",
+    gridType: "arithmetic",
+    trend: "long",
+    row: 20,
+    leverage: 3,
+    quoteInvestment: "100",
+    extraMargin: "0",
+    investmentFrom: "USER",
+    profitStopType: "profit_ratio",
+    profitStop: "0.0015",
+    lossStopType: "profit_ratio",
+    lossStop: "-0.51",
+  }, expectedPersistedClone);
+  if (wrongPairClone.verified) {
+    throw new Error("self-test must reject persisted bot details for a different pair");
+  }
+
   const missingTemplateType = resolveRestartStops(
     "0.0042", "-0.37", "", "profit_ratio"
   );
@@ -2083,6 +2150,8 @@ function verifyPersistedStopConfiguration(actual, expected) {
     });
   }
   const optionalStringChecks = [
+    ["base", expected.base, actual?.base],
+    ["quote", expected.quote, actual?.quote],
     ["gridType", expected.gridType, actual?.gridType ?? actual?.grid_type],
     ["trend", expected.trend, actual?.trend],
     ["investmentFrom", expected.investmentFrom, actual?.investmentFrom ?? actual?.investment_from],
@@ -2126,6 +2195,30 @@ function verifyPersistedStopConfiguration(actual, expected) {
       expected: expected.leverage,
       actual: actual?.leverage ?? null,
       passed: Number(actual?.leverage) === Number(expected.leverage),
+    });
+  }
+  if (expected.extraMargin != null) {
+    const actualExtraMargin = actual?.extraMargin ?? actual?.extra_margin;
+    const normalizedExtraMargin = typeof actualExtraMargin === "boolean"
+      ? actualExtraMargin
+      : String(actualExtraMargin ?? "").trim().toLowerCase();
+    const actualExtraMarginIsFalse = normalizedExtraMargin === false ||
+      normalizedExtraMargin === "false" ||
+      normalizedExtraMargin === "0" ||
+      (toNum(actualExtraMargin) === 0);
+    const actualExtraMarginIsTrue = normalizedExtraMargin === true ||
+      normalizedExtraMargin === "true" ||
+      normalizedExtraMargin === "1" ||
+      (toNum(actualExtraMargin) === 1);
+    checks.push({
+      field: "extraMargin",
+      expected: expected.extraMargin,
+      actual: actualExtraMargin ?? null,
+      passed: expected.extraMargin === false
+        ? actualExtraMarginIsFalse
+        : expected.extraMargin === true
+          ? actualExtraMarginIsTrue
+          : false,
     });
   }
   return {
@@ -3246,6 +3339,8 @@ async function run() {
     lastRaw = raw;
     const expectedCloneConfiguration = {
       ...resolvedStops,
+      base,
+      quote,
       top,
       bottom,
       row: rowCount,
@@ -3253,10 +3348,11 @@ async function run() {
       trend,
       leverage,
       quoteInvestment: investment,
+      extraMargin: false,
+      investmentFrom: "USER",
       ...(isCoinMargined
         ? {
             investCoin: quote,
-            investmentFrom: "USER",
             cateType: "FUTURE_GRID_COIN_MARGINED",
           }
         : {}),
