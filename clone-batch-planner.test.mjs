@@ -96,6 +96,7 @@ const noPublishedPairLimitFallback = planFuturesGridCloneBatch({
   availableInvestment: "2500",
   maximumInvestment: "100",
   pairLimit: null,
+  pairLimitSource: "unknown_assumed_20",
   leverage: 5,
 });
 assert.equal(noPublishedPairLimitFallback.action, "reduce_leverage");
