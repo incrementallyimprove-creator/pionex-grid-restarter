@@ -294,9 +294,9 @@ assert.match(restarterSource, /createdBotIds/,
   "the batch must track accepted create IDs to avoid treating its own clones as external bots");
 assert.match(restarterSource, /finishedVerifiedIds/,
   "a clone that finishes during the batch must be reconciled using its verified order-detail status");
-assert.match(restarterSource, /field: "base"/,
+assert.match(restarterSource, /\["base", expected\.base, actual\?\.base\]/,
   "persisted clone verification must confirm the returned base pair");
-assert.match(restarterSource, /field: "quote"/,
+assert.match(restarterSource, /\["quote", expected\.quote, actual\?\.quote\]/,
   "persisted clone verification must confirm the returned quote pair");
 assert.match(restarterSource, /field: "extraMargin"/,
   "persisted clone verification must confirm the requested no-extra-margin setting");
