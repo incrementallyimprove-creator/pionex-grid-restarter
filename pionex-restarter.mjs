@@ -1177,6 +1177,12 @@ function selfTest() {
       isConfirmedCreateAck({ result: false, data: { buOrderId: "order-123" } })) {
     throw new Error("self-test must reject create acknowledgements without result:true");
   }
+  if (!isAmbiguousCreateAck({ data: { buOrderId: "order-123" } }) ||
+      !isAmbiguousCreateAck({ result: false, data: { buOrderId: "order-123" } }) ||
+      !isAmbiguousCreateAck({ result: true, data: {} }) ||
+      isAmbiguousCreateAck({ result: false, data: {} })) {
+    throw new Error("self-test must classify missing, contradictory and ID-bearing create acknowledgements as ambiguous");
+  }
 
   const unexpectedMarginClone = verifyPersistedStopConfiguration({
     base: "BTC",
@@ -2404,6 +2410,13 @@ function isConfirmedCreateAck(raw) {
   return raw?.result === true && Boolean(order?.buOrderId);
 }
 
+function isAmbiguousCreateAck(raw) {
+  const order = raw?.data || raw || {};
+  // Explicit result:false with no order ID is a definitive rejection. Any
+  // missing/contradictory envelope or ID-bearing rejection is ambiguous.
+  return raw?.result !== false || Boolean(order?.buOrderId);
+}
+
 function isTransientCreateError(raw) {
   const code = String(raw?.code || "").toUpperCase();
   const msg = String(raw?.message || "").toLowerCase();
@@ -3415,15 +3428,16 @@ async function run() {
     const ok = isConfirmedCreateAck(raw);
     if (!ok) {
       const reason = exchangeReason(raw, checkRaw);
-      if (raw?.result !== false) {
+      if (isAmbiguousCreateAck(raw)) {
         return {
-          message: "CREATE OUTCOME UNKNOWN — Pionex response did not confirm an order ID; remaining clone creates stopped and automatic retry is disabled",
+          message: "CREATE OUTCOME UNKNOWN — Pionex response did not confirm a successful create acknowledgement; remaining clone creates stopped and automatic retry is disabled",
           pair: `${base}_${quote}`,
           createdBotCount: createdBotIds.length,
           intendedCloneCount: cloneBatch.cloneCount,
           createdBotIds,
           failedCloneIndex: cloneIndex + 1,
           lastBotId: lastBot.buOrderId,
+          suspectedBotId: order?.buOrderId || null,
           leverage,
           investment,
           createResult: raw,
