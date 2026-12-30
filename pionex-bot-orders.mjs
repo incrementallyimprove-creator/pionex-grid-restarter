@@ -164,9 +164,9 @@ export async function fetchBotOrders(status, requestFn, options = {}) {
     seenTokens.add(parsed.nextPageToken);
     pageToken = parsed.nextPageToken;
     if (page === maxPages) {
-      return { orders, pages: page, hasMore: true, newestFirst: ordersNewestFirst(orders) };
+      return { orders, pages: page, hasMore: true, newestFirst: ordersNewestFirst(orders, status) };
     }
   }
 
-  return { orders, pages: maxPages, hasMore: false, newestFirst: ordersNewestFirst(orders) };
+  return { orders, pages: maxPages, hasMore: false, newestFirst: ordersNewestFirst(orders, status) };
 }
