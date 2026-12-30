@@ -115,8 +115,10 @@ closed.
 
 ## Verification boundary
 
-The planner and workflow behavior are tested offline. No live Pionex API
-request, create, leverage adjustment, cancellation, or bot modification is
-permitted for code verification. CI success proves only the code and workflow
-tests passed; it does not prove that Pionex will accept a live batch or that
-the exchange's published limits have not changed.
+The planner and restarter regression behavior are tested offline. The
+repository's existing post-merge read-only stop-configuration and HV
+verification workflows may query Pionex, but they must not create, modify, or
+cancel bots. No live trading mutation is permitted for code verification.
+CI success proves only the code and workflow tests passed; it does not prove
+that Pionex will accept a live batch or that the exchange's published limits
+have not changed.

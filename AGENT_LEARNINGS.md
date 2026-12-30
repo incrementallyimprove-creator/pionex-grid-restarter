@@ -310,7 +310,7 @@ that residual window completely without a time-based assumption.
 Regression tests were added in `clone-batch-planner.test.mjs` and
 `github-run-safety.test.mjs`, and workflow policy assertions were added to
 `workflow-safety.test.mjs`. The tests-only workflow is the verification path.
-No live Pionex request or bot mutation is performed during testing. The PR's
+No live Pionex trading mutation is performed during testing. The repository's pre-existing read-only stop/HV verification workflows may query Pionex and must be distinguished from trading mutations. The PR's
 latest CI result must be inspected before describing the feature as deployed
 or live-verified.
 
