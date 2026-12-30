@@ -190,7 +190,7 @@ jobs:
                 echo "**Result:** Bot creation was accepted, but persisted strategy, leverage, investment, TP/SL settings were not verified. Treat this as an urgent protection failure; inspect the order before relying on it."
               elif grep -qiE 'PARTIAL BOT BATCH CREATED' run-result.txt; then
                 echo "**Result:** Only part of the planned clone batch was created. Do not retry manually until running orders and the create outcome have been reconciled."
-              elif grep -qE '^[[:space:]]{2}"message":[[:space:]]*"BOT CREATED \\(' run-result.txt; then
+              elif grep -qE '^[[:space:]]{2}"message":[[:space:]]*"BOT CREATED \(' run-result.txt; then
                 echo "**Result:** All planned clones were created and persisted strategy, leverage, investment, TP/SL settings were verified."
               elif grep -qiE 'GitHub live-run history safety check failed|Recent failed live workflow run' run-result.txt; then
                 echo "**Result:** Skipped — the cross-run reconciliation safety gate could not confirm a safe create window."
