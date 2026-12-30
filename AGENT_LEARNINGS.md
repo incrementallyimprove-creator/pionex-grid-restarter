@@ -258,7 +258,7 @@ and large amounts. CI verification is the tests-only workflow; do not dispatch
 the live workflow to test this behavior. No live Pionex behavior is inferred
 from offline tests.
 
-## 13. Updating this document
+## 14. Updating this document
 
 Add a learning only when supported by current code, a reproducible test, a
 workflow run, or a clearly identified user-provided incident record. Include:
