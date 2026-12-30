@@ -92,5 +92,33 @@ await assert.rejects(
   }),
   /workflow_runs/,
 );
+await assert.rejects(
+  () => inspectRecentLiveRunFailures({
+    ...base,
+    request: async () => mockResponse([{ id: 1, event: "workflow_dispatch" }]),
+  }),
+  /malformed workflow run/,
+);
+
+const denseHistory = Array.from({ length: 99 }, (_, index) => ({
+  id: 2000 + index,
+  event: "workflow_dispatch",
+  status: "completed",
+  conclusion: "success",
+  updated_at: "2026-12-30T11:59:30Z",
+}));
+denseHistory.push({
+  id: 1900,
+  event: "workflow_dispatch",
+  status: "completed",
+  conclusion: "failure",
+  updated_at: "2026-12-30T11:59:00Z",
+});
+const denseHistoryFailure = await inspectRecentLiveRunFailures({
+  ...base,
+  request: async () => mockResponse(denseHistory),
+});
+assert.equal(denseHistoryFailure.blocked, true);
+assert.equal(denseHistoryFailure.previousRunId, "1900");
 
 console.log("GitHub live-run safety guard tests ok");
