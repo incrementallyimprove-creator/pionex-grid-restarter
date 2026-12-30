@@ -153,6 +153,7 @@ to fail closed on ambiguous create responses and never retry them.
 The reusable account job timeout is 30 minutes to permit a large sequential
 batch. The external cron schedule, live dispatch model, account enable
 secrets, Pionex credentials, and account concurrency isolation were not
-changed. The implementation is verified only by offline CI; no Pionex
-credentials or trading endpoints were used and no bot was created, modified,
-or cancelled.
+changed. The clone planner and restarter regression suite are verified offline.
+The repository's existing post-merge read-only stop-configuration and HV
+verification workflows also ran and passed; they may query Pionex but do not
+create, modify, or cancel bots. No live trading mutation was performed.
