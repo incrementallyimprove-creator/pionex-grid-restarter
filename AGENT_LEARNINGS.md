@@ -396,3 +396,36 @@ Source: https://www.pionex.com/blog/what-is-the-maximum-number-of-grid-separate-
 
 Verification must remain tests-only. Never dispatch the LIVE workflow to
 test these changes; no trading mutation is permitted during code review.
+
+
+## 17. Pionex balancesFull account isolation and API envelope validation (2026-12-30)
+
+The current Pionex Wallet Open API schema for GET /api/v1/wallet/balancesFull
+distinguishes botAccount (Bot/Spot account) from traderAccount (manual Futures
+account). Futures Grid robots use the Primary/Main account rather than the
+separate manual Futures account. Spendable capital must therefore come only
+from the documented data.botAccount.detail[] category whose type is spot,
+and only from an explicit free or available field. Do not substitute balance,
+manual Futures funds, undocumented mainAccount/accounts aliases, or arbitrary
+categories. Require result:true; otherwise capital is zero and creation
+skips. Taking the maximum rather than summing multiple same-coin entries is
+deliberately conservative.
+
+Require explicit result:true on public ticker/symbol data and private
+finished/created order detail. A create is accepted only with both
+result:true and data.buOrderId. An ID-like field without the explicit
+success envelope is ambiguous and must stop the batch, exit nonzero and
+activate the cross-run cooldown. Never retry a non-idempotent create.
+
+Persisted clone verification includes base/quote, investmentFrom=USER and
+extraMargin false/zero in addition to the existing strategy and stop fields.
+The order-list parser likewise requires result:true; results:null is the
+documented empty-list representation, while {} is malformed and must fail
+closed.
+
+Sources:
+- https://github.com/pionex-official/pionex-open-api/blob/main/openapi_wallet.yaml
+- https://www.pionex.com/blog/pionex_neutral_futures_grid/
+- https://www.pionex.com/docs/api-docs/bot-api/general-info/basic-info
+
+Verification remains tests-only. Do not manually dispatch the live workflow.
