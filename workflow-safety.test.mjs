@@ -13,8 +13,8 @@ const accountWorkflow = workflowText.get("_pionex-account.yml");
 assert.ok(live, "the canonical live workflow must exist");
 assert.match(live, /^permissions:\s*\n\s+contents:\s+read\b/m,
   "live workflow GITHUB_TOKEN permissions must be explicitly read-only");
-assert.match(live, /actions:\s*read/,
-  "the live workflow must grant only read access to previous-run history");
+assert.doesNotMatch(live, /actions:\s*read/,
+  "the live workflow must not need previous-run history access");
 assert.match(live, /concurrency:[\s\S]*?cancel-in-progress:\s*false/,
   "the live trading workflow must never cancel an active create/verify sequence");
 assert.match(live, /persist-credentials:\s*false/,
@@ -392,8 +392,6 @@ assert.match(accountWorkflow, /PARTIAL BOT BATCH CREATED/,
   "the public job summary must distinguish a partial batch from full success");
 assert.match(testsWorkflow, /clone-batch-planner\.test\.mjs/,
   "the tests-only workflow must run clone-batch planner regression tests");
-assert.match(testsWorkflow, /github-run-safety\.test\.mjs/,
-  "the tests-only workflow must run cross-run guard regression tests");
 assert.ok(accountWorkflow.includes("RESTARTER_OUTCOME: ${{ steps.restarter.outcome }}"),
   "the public summary must use the actual restarter step outcome before classifying a batch");
 assert.ok(accountWorkflow.includes('elif [ "$RESTARTER_OUTCOME" != "success" ]'),
