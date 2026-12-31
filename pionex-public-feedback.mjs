@@ -54,6 +54,7 @@ export function sanitizeExchangeFeedback(response) {
 export function publicExchangeFeedbackFromRunnerOutput(source) {
   const payload = extractJsonObject(String(source ?? ""));
   if (!payload) return "";
+  const unknownCreateOutcome = /CREATE OUTCOME UNKNOWN/i.test(String(payload.message || ""));
   const candidates = [
     payload.createResult,
     payload.checkResult,
@@ -61,10 +62,17 @@ export function publicExchangeFeedbackFromRunnerOutput(source) {
   ];
   const failedResponse = candidates.find((candidate) =>
     candidate && typeof candidate === "object" &&
-    (candidate.result === false || candidate === payload.error) &&
+    (candidate.result === false || candidate === payload.error ||
+      (unknownCreateOutcome && candidate === payload.createResult)) &&
     (candidate.message || candidate.code)
   );
-  return sanitizeExchangeFeedback(failedResponse);
+  const feedback = sanitizeExchangeFeedback(failedResponse);
+  if (!feedback) return "";
+  if (unknownCreateOutcome && failedResponse === payload.createResult) {
+    const transportFailure = payload.createResult?.outcome === "unknown_after_create_request";
+    return (transportFailure ? "Create transport failure" : "Create acknowledgement issue") + " — " + feedback;
+  }
+  return feedback;
 }
 
 if (process.argv.includes("--self-test")) {
@@ -94,6 +102,25 @@ if (process.argv.includes("--self-test")) {
   }
   if (publicExchangeFeedbackFromRunnerOutput("runAt=now\n{}") !== "") {
     throw new Error("public exchange feedback must be empty without a failed exchange response");
+  }
+  const transportSample = [
+    "runAt=2026-12-31T00:00:00Z",
+    JSON.stringify({
+      message: "CREATE OUTCOME UNKNOWN — request may have reached Pionex",
+      createResult: {
+        message: "connect timeout after 20000ms for BTC_USDT amount 0.123456",
+        status: 504,
+        outcome: "unknown_after_create_request",
+      },
+    }, null, 2),
+  ].join("\n");
+  const transportFeedback = publicExchangeFeedbackFromRunnerOutput(transportSample);
+  if (!transportFeedback.includes("Create transport failure") ||
+      !transportFeedback.includes("timeout") ||
+      transportFeedback.includes("BTC_USDT") ||
+      transportFeedback.includes("0.123456") ||
+      transportFeedback.includes("20000")) {
+    throw new Error("ambiguous create transport feedback self-test failed");
   }
   console.log("public exchange feedback redaction self-test ok");
 } else if (process.argv[2]) {
