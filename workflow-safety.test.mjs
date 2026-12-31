@@ -117,18 +117,24 @@ assert.ok(artifactStep.includes("retention-days: 1"),
   "diagnostic artifacts must expire after one day");
 assert.match(diagnosticSource, /function sanitize\(/,
   "diagnostic feedback must pass through the dedicated sanitizer");
-assert.match(diagnosticSource, /feedback: feedback \|\| null/,
-  "the durable diagnostic must store only the sanitized feedback projection");
+assert.match(diagnosticSource, /apiErrorCode: apiCode/,
+  "the diagnostic artifact must retain the sanitized exchange API error code");
+assert.match(diagnosticSource, /requestStage/,
+  "the diagnostic artifact must identify the request stage");
+assert.match(diagnosticSource, /hvHttpMatch/,
+  "the diagnostic artifact must retain HTTP and API feedback from the HV gate");
 assert.ok(diagnosticSource.includes('writeFileSync(outDir + "/account-diagnostic.json"'),
   "the JSON artifact must be generated from the sanitized diagnostic object");
 assert.ok(diagnosticSource.includes('writeFileSync(outDir + "/account-diagnostic-summary.txt"'),
   "the text artifact must be generated from the sanitized summary");
 assert.doesNotMatch(accountWorkflow, /cat run-result\.txt|Upload run result/i,
   "raw account-specific exchange output must not be printed or uploaded");
-assert.match(accountWorkflow, /node pionex-public-feedback\.mjs run-result\.txt/,
-  "the public summary may expose only the dedicated sanitized exchange-feedback projection");
-assert.match(accountWorkflow, /Raw exchange responses, balances, investment amounts, order IDs and detailed account data are withheld/,
-  "raw exchange payloads and sensitive account fields must remain private");
+assert.match(accountWorkflow, /node pionex-public-feedback\.mjs run-result\.txt hv-gate-result\.txt/,
+  "the public summary must use sanitized restarter and HV-gate feedback");
+assert.match(accountWorkflow, /Temporary diagnostic artifact: sanitized API\/transport status/,
+  "the one-day diagnostic artifact must be described as sanitized and temporary");
+assert.doesNotMatch(accountWorkflow, /GITHUB_TOKEN:\s*\$\{\{\s*github\.token/,
+  "the live restarter must no longer receive a workflow-history token");
 assert.doesNotMatch(accountWorkflow, /grep[^\\n]*run-result\.txt[^\\n]*(?:message|error)|cat run-result\.txt/i,
   "the public workflow must not print raw exchange messages or account output");
 
@@ -149,8 +155,8 @@ assert.match(testsWorkflow, /node --check investment-cap\.mjs/,
   "the tests-only workflow must syntax-check the investment cap helper");
 assert.match(testsWorkflow, /node --check clone-batch-planner\.mjs/,
   "the tests-only workflow must syntax-check the clone-batch planner");
-assert.match(testsWorkflow, /node --check github-run-safety\.mjs/,
-  "the tests-only workflow must syntax-check the cross-run safety helper");
+assert.doesNotMatch(testsWorkflow, /github-run-safety/,
+  "the tests-only workflow must no longer depend on the removed cross-run gate");
 assert.match(testsWorkflow, /node investment-cap\.test\.mjs/,
   "the tests-only workflow must run investment cap regression tests");
 assert.match(live, /node investment-cap\.test\.mjs/,
@@ -312,8 +318,6 @@ assert.match(restarterSource, /for \(let cloneIndex = 0; cloneIndex < cloneBatch
   "all planned clones must be submitted in the same workflow run");
 assert.match(restarterSource, /unexpectedRunning/,
   "the batch must stop if an unexpected running bot appears mid-run");
-assert.match(restarterSource, /inspectRecentLiveRunFailures/,
-  "a recent failed live run must trigger a cross-run reconciliation cooldown");
 assert.match(restarterSource, /PARTIAL BOT BATCH CREATED/,
   "partial batch creation must be reported distinctly");
 assert.match(restarterSource, /createdBotIds/,
