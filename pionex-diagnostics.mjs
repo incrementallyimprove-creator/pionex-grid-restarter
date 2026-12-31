@@ -63,9 +63,13 @@ else if (/skip|blocked|nothing to restart|already running|not profitable|safety 
 else if (!payload) outcome = "DIAGNOSTICS_UNAVAILABLE";
 
 const responseCaptured = !!(response && (response.message || response.code || response.result !== undefined));
+const fallbackLine = !payload && sourcePresent
+  ? source.split(/\\r?\\n/).reverse().find(line => /error|timeout|ECONN|HTTP|Pionex|failed|exception/i.test(line)) || ""
+  : "";
 const feedback = responseCaptured
   ? [sanitize(response.code), sanitize(response.message)].filter(Boolean).join(" — ")
-  : "";
+  : sanitize(fallbackLine);
+const errorObject = payload?.error && typeof payload.error === "object" ? payload.error : {};
 const diagnostic = {
   schemaVersion: 1,
   capturedAt: now,
@@ -73,6 +77,10 @@ const diagnostic = {
   sourceReadError: readError || null,
   structuredPayloadParsed: !!payload,
   exchangeResponseCaptured: responseCaptured,
+  httpStatus: Number.isInteger(response?.status) ? response.status : null,
+  errorType: sanitize(response?.name || errorObject?.name || payload?.errorType) || null,
+  requestStage: /CREATE OUTCOME UNKNOWN/i.test(message) ? "create_response_uncertain" :
+    /create/i.test(message) ? "create_or_validation" : "pre_create_or_unknown",
   outcome,
   feedback: feedback || null,
   note: outcome === "DIAGNOSTICS_UNAVAILABLE"
