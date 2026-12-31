@@ -247,13 +247,11 @@ jobs:
               echo "Raw account-specific exchange responses and trading data are withheld from public logs."
             fi
 
-            if [ -f run-result.txt ]; then
-              EXCHANGE_FEEDBACK="$(node pionex-public-feedback.mjs run-result.txt hv-gate-result.txt)"
-              if [ -n "$EXCHANGE_FEEDBACK" ]; then
-                printf '%s\n' "- **Pionex feedback (redacted):** $EXCHANGE_FEEDBACK"
-              elif [ "$RESTARTER_OUTCOME" != "success" ]; then
-                echo "- **Pionex feedback:** No exchange response could be safely extracted from the private runner output; the failure is not being presented as a confirmed Pionex rejection."
-              fi
+            EXCHANGE_FEEDBACK="$(node pionex-public-feedback.mjs run-result.txt hv-gate-result.txt)"
+            if [ -n "$EXCHANGE_FEEDBACK" ]; then
+              printf '%s\n' "- **Pionex feedback (redacted):** $EXCHANGE_FEEDBACK"
+            elif [ "$RESTARTER_OUTCOME" != "success" ] && [ -f run-result.txt ]; then
+              echo "- **Pionex feedback:** No exchange response could be safely extracted from the private runner output; the failure is not being presented as a confirmed Pionex rejection."
             fi
 
             echo ""
