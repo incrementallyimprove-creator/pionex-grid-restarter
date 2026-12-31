@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 
 const input = process.argv[2] || "run-result.txt";
 const outDir = process.argv[3] || "diagnostics";
+const hvInput = process.argv[4] || "hv-gate-result.txt";
 const now = new Date().toISOString();
 
 function extractPayload(source) {
@@ -24,113 +25,161 @@ function extractPayload(source) {
   return null;
 }
 
-function sanitize(value) {
-  let s = String(value ?? "").replace(/[\r\n\t]+/g, " ").trim();
+function sanitize(value, limit = 500) {
+  let s = String(value ?? "").replace(/[\\r\\n\\t]+/g, " ").trim();
   const precision = [];
-  s = s.replace(/\bmax\s+\d+\s+decimal\s+places?\b/gi, m => {
+  s = s.replace(/\\bmax\\s+\\d+\\s+decimal\\s+places?\\b/gi, m => {
     const k = "__P" + precision.length + "__"; precision.push(m); return k;
   });
-  s = s.replace(/(?:api[_ -]?(?:key|secret)|authorization|bearer|access[_ -]?token)\s*[:=]\s*[^\s,;]+/gi, "[credential redacted]")
-    .replace(/\b[A-Za-z0-9_-]{32,}\b/g, "[token-like value redacted]")
-  s = s.replace(/https?:\/\/\S+/gi, "[URL redacted]")
-    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email redacted]")
-    .replace(/\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b/gi, "[ID redacted]")
-    .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, "[IP redacted]")
-    .replace(/\b[A-Z0-9]{2,}(?:[_/-][A-Z0-9]{2,})+\b/g, "[trading pair redacted]")
-    .replace(/\b\d+(?:\.\d+)?(?:e[+-]?\d+)?\b/gi, "[number redacted]")
-    .replace(/[\x60<>]/g, "");
-  s = s.replace(/__P(\d+)__/g, (_, i) => precision[Number(i)] || "");
-  return s.replace(/\s{2,}/g, " ").slice(0, 300);
+  s = s.replace(/(?:api[_ -]?(?:key|secret)|authorization|bearer|access[_ -]?token|signature)\\s*[:=]\\s*[^\\s,;]+/gi, "[credential redacted]")
+    .replace(/\\b[A-Za-z0-9_-]{32,}\\b/g, "[token-like value redacted]")
+    .replace(/https?:\\/\\/\\S+/gi, "[URL redacted]")
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/gi, "[email redacted]")
+    .replace(/\\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\\b/gi, "[ID redacted]")
+    .replace(/\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b/g, "[IP redacted]")
+    .replace(/\\b[A-Z0-9]{2,}(?:[_/-][A-Z0-9]{2,})+\\b/g, "[trading pair redacted]")
+    .replace(/\\b\\d+(?:\\.\\d+)?(?:e[+-]?\\d+)?\\b/gi, "[value redacted]")
+    .replace(/[\\x60<>]/g, "");
+  s = s.replace(/__P(\\d+)__/g, (_, i) => precision[Number(i)] || "");
+  return s.replace(/\\s{2,}/g, " ").slice(0, limit);
 }
 
-let source = "", sourcePresent = false, payload = null, readError = "";
-try { source = readFileSync(input, "utf8"); sourcePresent = true; }
-catch (e) { readError = e?.code || "READ_FAILED"; }
+function safeCode(value) {
+  const code = String(value ?? "").trim();
+  return /^[A-Za-z0-9_.-]{1,64}$/.test(code) ? code : null;
+}
+function readOptional(path) {
+  try { return { present: true, text: readFileSync(path, "utf8"), error: null }; }
+  catch (e) { return { present: false, text: "", error: e?.code || "READ_FAILED" }; }
+}
+function findResponse(payload) {
+  const candidates = [
+    payload?.createResult,
+    payload?.checkResult,
+    payload?.error?.response?.data,
+    payload?.error?.data,
+    typeof payload?.error === "object" ? payload.error : null,
+  ];
+  return candidates.find(x => x && typeof x === "object" &&
+    (x.message || x.msg || x.code != null || x.status != null || x.result !== undefined)) || null;
+}
 
-payload = sourcePresent ? extractPayload(source) : null;
+const runFile = readOptional(input);
+const hvFile = readOptional(hvInput);
+const source = runFile.text;
+const payload = runFile.present ? extractPayload(source) : null;
+const hvLines = hvFile.text.split(/\\r?\\n/);
+const hvSignals = hvLines.filter(line =>
+  /^(HV_GATE=|HV_GATE_MODE=|BOT_ORDERS status=)/.test(line.trim()) ||
+  /HV_GATE=BLOCK reason=error/.test(line)
+).slice(-8).map(line => sanitize(line, 240));
+
+const response = findResponse(payload);
 const message = String(payload?.message || "");
-const create = payload?.createResult;
-const check = payload?.checkResult;
-const response = create && typeof create === "object" ? create :
-  check && typeof check === "object" ? check :
-  payload?.error && typeof payload.error === "object" ? payload.error : null;
-
-let outcome = "DIAGNOSTICS_UNAVAILABLE";
+const apiMessage = response ? sanitize(response.message ?? response.msg ?? response.errorMsg ?? "") : "";
+const apiCode = safeCode(response?.code ?? response?.errorCode ?? response?.error_code);
+const httpStatusRaw = response?.status ?? response?.statusCode ?? response?.httpStatus;
+const httpStatus = Number.isInteger(Number(httpStatusRaw)) && Number(httpStatusRaw) >= 100 &&
+  Number(httpStatusRaw) <= 599 ? Number(httpStatusRaw) : null;
+const responseCaptured = !!(response && (apiMessage || apiCode || httpStatus != null || response.result !== undefined));
+const errorValue = payload?.error;
+const transportError = sanitize(
+  typeof errorValue === "string" ? errorValue :
+  errorValue?.message ?? response?.name ?? "",
+  500
+);
 const gateBlocked = process.env.ACCOUNT_ENABLED !== "true" ||
   process.env.ACCOUNT_CONFIGURED !== "true" || process.env.HV_ALLOWED !== "true";
-if (!sourcePresent && gateBlocked) outcome = "BLOCKED_BEFORE_REQUEST";
-else if (!sourcePresent) outcome = "DIAGNOSTICS_UNAVAILABLE";
+
+let outcome = "DIAGNOSTICS_UNAVAILABLE";
+if (!runFile.present && gateBlocked) outcome = "BLOCKED_BEFORE_REQUEST";
 else if (/CREATE OUTCOME UNKNOWN/i.test(message)) outcome = "OUTCOME_UNKNOWN";
-else if (/BOT CREATED\s*\(/i.test(message)) outcome = "CONFIRMED_CREATED";
+else if (/BOT CREATED\\s*\\(/i.test(message)) outcome = "CONFIRMED_CREATED";
 else if (/CREATE FAILED|Pionex rejected|checkParams failed|BOT_INVALID_ARGUMENT/i.test(message) ||
          response?.result === false) outcome = "CONFIRMED_REJECTED";
 else if (/Could not verify|skip|blocked|nothing to restart|already running|not profitable|safety gate/i.test(message)) outcome = "BLOCKED_BEFORE_REQUEST";
-else if (!payload) outcome = "DIAGNOSTICS_UNAVAILABLE";
+else if (/HV_GATE=BLOCK/.test(hvFile.text)) outcome = "BLOCKED_BEFORE_REQUEST";
+else if (payload) outcome = "RUN_COMPLETED_OR_BLOCKED";
+else if (!runFile.present && hvFile.present && hvFile.text.trim()) outcome = "BLOCKED_BEFORE_REQUEST";
 
-const responseCaptured = !!(response && (response.message || response.code || response.result !== undefined));
-const fallbackLine = !payload && sourcePresent
-  ? source.split(/\r?\n/).reverse().find(line => /error|timeout|ECONN|HTTP|Pionex|failed|exception/i.test(line)) || ""
-  : "";
-const feedback = responseCaptured
-  ? [sanitize(response.code), sanitize(response.message)].filter(Boolean).join(" — ")
-  : sanitize(fallbackLine);
-const errorObject = payload?.error && typeof payload.error === "object" ? payload.error : {};
+const requestStage = response && payload?.createResult ? "create_submission_or_acknowledgement" :
+  response && payload?.checkResult ? "futures_grid_check_params" :
+  /Already running|running bot/i.test(message) ? "running_bot_guard" :
+  hvFile.text.trim() ? "HV_gate_or_pre_create" : "pre_create_or_unknown";
+
 const diagnostic = {
-  schemaVersion: 1,
+  schemaVersion: 2,
   capturedAt: now,
-  sourceFilePresent: sourcePresent,
-  sourceReadError: readError || null,
+  accountLabel: sanitize(process.env.ACCOUNT_LABEL || "unknown", 40),
+  outcome,
+  requestStage,
+  topLevelMessage: sanitize(message, 500) || null,
   preRequestGate: {
     accountEnabled: process.env.ACCOUNT_ENABLED === "true",
     credentialsConfigured: process.env.ACCOUNT_CONFIGURED === "true",
     hvGateAllowed: process.env.HV_ALLOWED === "true"
   },
-  structuredPayloadParsed: !!payload,
-  exchangeResponseCaptured: responseCaptured,
-  httpStatus: Number.isInteger(response?.status) ? response.status : null,
-  errorType: sanitize(response?.name || errorObject?.name || payload?.errorType) || null,
-  requestStage: /CREATE OUTCOME UNKNOWN/i.test(message) ? "create_response_uncertain" :
-    /create/i.test(message) ? "create_or_validation" : "pre_create_or_unknown",
-  outcome,
-  feedback: feedback || null,
-  note: outcome === "DIAGNOSTICS_UNAVAILABLE"
-    ? "No reliable structured outcome could be recovered; do not infer an exchange rejection."
-    : outcome === "OUTCOME_UNKNOWN"
-      ? "The create request may have reached the exchange; reconcile orders before any retry."
+  exchange: {
+    responseCaptured,
+    result: typeof response?.result === "boolean" ? response.result : null,
+    apiErrorCode: apiCode,
+    httpStatus,
+    apiMessage: apiMessage || null,
+    transportError: transportError || null,
+    responseKind: response ? (response.result === false ? "api_rejection" :
+      response.result === true ? "api_success" : "response_or_transport_error") : null
+  },
+  hvGate: {
+    outputPresent: hvFile.present,
+    readError: hvFile.error,
+    signals: hvSignals
+  },
+  source: {
+    runnerOutputPresent: runFile.present,
+    runnerReadError: runFile.error,
+    structuredPayloadParsed: !!payload
+  },
+  note: outcome === "OUTCOME_UNKNOWN"
+    ? "The create request may have reached Pionex. No automatic retry was made; inspect running and recent finished orders before retrying."
+    : outcome === "DIAGNOSTICS_UNAVAILABLE"
+      ? "No reliable structured result was recovered; this is not evidence of an exchange rejection."
       : null
 };
 
 mkdirSync(outDir, { recursive: true });
-writeFileSync(outDir + "/account-diagnostic.json", JSON.stringify(diagnostic, null, 2) + "\n");
+writeFileSync(outDir + "/account-diagnostic.json", JSON.stringify(diagnostic, null, 2) + "\\n");
 writeFileSync(outDir + "/account-diagnostic-summary.txt",
-  "Outcome: " + outcome + "\n" +
-  "Structured payload parsed: " + (payload ? "yes" : "no") + "\n" +
-  "Exchange response captured: " + (responseCaptured ? "yes" : "no") + "\n" +
-  "Sanitized feedback: " + (feedback || "unavailable") + "\n" +
-  (diagnostic.note ? "Note: " + diagnostic.note + "\n" : ""));
+  "Outcome: " + outcome + "\\n" +
+  "Request stage: " + requestStage + "\\n" +
+  "Runner payload parsed: " + (payload ? "yes" : "no") + "\\n" +
+  "Exchange response captured: " + (responseCaptured ? "yes" : "no") + "\\n" +
+  "HTTP status: " + (httpStatus ?? "unavailable") + "\\n" +
+  "API error code: " + (apiCode || "unavailable") + "\\n" +
+  "API message: " + (apiMessage || "unavailable") + "\\n" +
+  "Transport error: " + (transportError || "unavailable") + "\\n" +
+  (hvSignals.length ? "HV gate signals:\\n" + hvSignals.join("\\n") + "\\n" : "") +
+  (diagnostic.note ? "Note: " + diagnostic.note + "\\n" : ""));
 console.log("Diagnostic outcome: " + outcome);
-console.log("Structured payload parsed: " + (payload ? "yes" : "no"));
-console.log("Exchange response captured: " + (responseCaptured ? "yes" : "no"));
+console.log("Request stage: " + requestStage);
+console.log("Exchange response captured: " + responseCaptured);
 
 if (process.argv.includes("--self-test")) {
-  const cases = [
-    ['runAt=x\n' + JSON.stringify({message:"BOT CREATED (1 same-parameter Futures Grid clones; all persisted settings verified)"}), "CONFIRMED_CREATED"],
-    ['runAt=x\n' + JSON.stringify({message:"CREATE OUTCOME UNKNOWN",createResult:{message:"timeout"}}), "OUTCOME_UNKNOWN"],
-    ['runAt=x\n' + JSON.stringify({message:"CREATE FAILED: BOT_INVALID_ARGUMENT",createResult:{result:false,message:"invalid amount"}}), "CONFIRMED_REJECTED"],
-    ['runAt=x\n' + JSON.stringify({message:"Already running"}), "BLOCKED_BEFORE_REQUEST"],
-    ['runAt=x\n{malformed', "DIAGNOSTICS_UNAVAILABLE"]
-  ];
-  for (const [sample, expected] of cases) {
-    const p = extractPayload(sample);
-    const m = String(p?.message || "");
-    let actual = !p ? "DIAGNOSTICS_UNAVAILABLE" :
-      /CREATE OUTCOME UNKNOWN/i.test(m) ? "OUTCOME_UNKNOWN" :
-      /BOT CREATED\s*\(/i.test(m) ? "CONFIRMED_CREATED" :
-      /CREATE FAILED|Pionex rejected|checkParams failed|BOT_INVALID_ARGUMENT/i.test(m) ? "CONFIRMED_REJECTED" :
-      /skip|blocked|nothing to restart|already running|not profitable|safety gate/i.test(m) ? "BLOCKED_BEFORE_REQUEST" : "DIAGNOSTICS_UNAVAILABLE";
-    if (actual !== expected) throw new Error("diagnostic self-test failed: " + expected + " != " + actual);
-  }
-  if (sanitize("BTC_USDT amount 0.12345 at 10.0.0.1") .includes("BTC_USDT") ||
-      sanitize("BTC_USDT amount 0.12345 at 10.0.0.1").includes("0.12345")) throw new Error("redaction self-test failed");
-  console.log("durable diagnostic self-test ok");
+  const sample = 'runAt=x\\n' + JSON.stringify({
+    message: "CREATE FAILED: BOT_INVALID_ARGUMENT",
+    createResult: { result: false, code: "BOT_INVALID_ARGUMENT", status: 400,
+      message: "quote_investment not match spending precision: max 5 decimal places; BTC_USDT amount 0.123456" }
+  });
+  const parsed = extractPayload(sample);
+  const selected = findResponse(parsed);
+  if (!parsed || selected?.code !== "BOT_INVALID_ARGUMENT" ||
+      sanitize(selected.message).includes("0.123456") ||
+      !sanitize(selected.message).includes("max 5 decimal places") ||
+      httpStatusForTest(selected) !== 400) throw new Error("structured exchange diagnostic self-test failed");
+  const hv = "HV_GATE=BLOCK reason=error message=Operation is forbidden, this coin is no longer available for U.S. IP";
+  if (!sanitize(hv).includes("no longer available for U.S. IP")) throw new Error("HV feedback sanitization self-test failed");
+  console.log("detailed sanitized diagnostic self-test ok");
+}
+function httpStatusForTest(value) {
+  const n = Number(value?.status);
+  return Number.isInteger(n) && n >= 100 && n <= 599 ? n : null;
 }
