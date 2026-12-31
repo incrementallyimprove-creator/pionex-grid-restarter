@@ -218,8 +218,6 @@ jobs:
                 echo "**Result:** Only part of the planned clone batch was created. Do not retry manually until running orders and the create outcome have been reconciled."
               elif grep -qE '^[[:space:]]{2}"message":[[:space:]]*"BOT CREATED \(' run-result.txt; then
                 echo "**Result:** All planned clones were created and persisted strategy, leverage, investment, TP/SL settings were verified."
-              elif grep -qiE 'GitHub live-run history safety check failed|Recent failed live workflow run' run-result.txt; then
-                echo "**Result:** Skipped — the cross-run reconciliation safety gate could not confirm a safe create window."
               elif grep -qiE 'Already running|running bot|skip \(restart-only' run-result.txt; then
                 echo "**Result:** Skipped — a bot is already running (restart-only mode)."
               elif grep -qiE 'Could not verify profitability gate|Could not verify net bot PnL|Could not read last bot profit' run-result.txt; then
