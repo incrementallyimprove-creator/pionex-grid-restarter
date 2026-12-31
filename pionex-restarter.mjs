@@ -149,6 +149,29 @@ function parseSpendingPrecision(msg) {
   return m ? parseInt(m[1], 10) : null;
 }
 
+/** Recognize quote-investment spending precision errors without confusing price precision. */
+function isSpendingPrecisionError(msg) {
+  const text = String(msg || "");
+  return /spending\s+precision/i.test(text) ||
+    /quote_investment.{0,80}precision|precision.{0,80}quote_investment/i.test(text);
+}
+
+/**
+ * Use the exchange-recommended minimum investment's displayed decimal scale
+ * only as a fallback when its validator reports a spending-precision error
+ * but omits the explicit "max N decimals" value.
+ */
+function decimalPlacesFromExchangeAmount(value, maxDecimals = MAX_QUOTE_INVESTMENT_DECIMALS) {
+  const text = String(value ?? "").trim();
+  const match = text.match(/^\+?(?:(\d+)(?:\.(\d*))?|\.(\d+))(?:e([+-]?\d+))?$/i);
+  if (!match) return null;
+  const fraction = match[2] ?? match[3] ?? "";
+  const exponent = Number(match[4] || 0);
+  if (!Number.isSafeInteger(exponent)) return null;
+  const places = Math.max(0, fraction.length - exponent);
+  return Number.isInteger(places) && places <= maxDecimals ? places : null;
+}
+
 /**
  * Intentionally disabled: an investment rejected by checkParams for spending
  * precision must never be submitted unchanged to the create endpoint.
@@ -2651,6 +2674,7 @@ async function run() {
     cloneBatch: null,
     maxInvestment: null,
     uiDisplayedMinInvestment: null,
+    uiDisplayedMinInvestmentExact: null,
     uiDisplayedMaxInvestment: null,
     fullAmountCheckMaxInvestment: null,
     limitSource: "Pionex UI range: futuresGrid/checkParams quote_investment=0 and extra_margin=false; max_investment only",
@@ -2767,6 +2791,7 @@ async function run() {
     }
 
     leverageFallback.uiDisplayedMinInvestment = uiBounds.minInvestment;
+    leverageFallback.uiDisplayedMinInvestmentExact = uiBounds.minInvestmentExact;
     leverageFallback.uiDisplayedMaxInvestment = uiBounds.maxInvestment;
     leverageFallback.maxInvestment = uiBounds.maxInvestment;
 
@@ -3005,7 +3030,40 @@ async function run() {
       };
     }
     // Spending precision — re-round and retry once
-    const spendDp = parseSpendingPrecision(msg);
+    const parsedSpendDp = parseSpendingPrecision(msg);
+    const exchangeRecommendedMinimum =
+      checkRaw.data?.min_investment ??
+      checkRaw.data?.minInvestment ??
+      leverageFallback.uiDisplayedMinInvestmentExact;
+    const fallbackSpendDp = parsedSpendDp == null && isSpendingPrecisionError(msg)
+      ? decimalPlacesFromExchangeAmount(exchangeRecommendedMinimum)
+      : null;
+    const spendDp = parsedSpendDp ?? fallbackSpendDp;
+    const spendingPrecisionSource = parsedSpendDp != null
+      ? "pair-specific_checkParams_explicit_spending_precision"
+      : fallbackSpendDp != null
+        ? "exchange_recommended_minimum_investment_decimal_scale_fallback"
+        : null;
+    if (isSpendingPrecisionError(msg) && spendDp == null) {
+      const precisionFallbackFailure = {
+        pair: `${base}_${quote}`,
+        quoteCurrency: quote,
+        validatorMessage: msg,
+        exchangeRecommendedMinimum: exchangeRecommendedMinimum == null
+          ? null : String(exchangeRecommendedMinimum),
+        fallbackPrecision: null,
+        action: "skip_create_missing_trustworthy_exchange_minimum_precision",
+      };
+      console.log(JSON.stringify({ quoteInvestmentPrecisionFallback: precisionFallbackFailure }));
+      return {
+        message: "Pionex spending precision could not be parsed and the exchange-recommended minimum has no usable decimal scale — skip create",
+        pair: `${base}_${quote}`,
+        precisionFallback: precisionFallbackFailure,
+        leverageFallback,
+        checkBody: lastCheckBody,
+        checkResult: checkRaw,
+      };
+    }
     if (spendDp != null) {
       const precisionRejectedInvestment = investment;
       const precisionFailure = checkRaw;
@@ -3017,7 +3075,11 @@ async function run() {
           originalInvestment: precisionRejectedInvestment,
           availableCapital: freeNum,
           validatorMessage: msg,
-          validatorMaxDecimals: spendDp,
+          validatorMaxDecimals: parsedSpendDp,
+          selectedMaxDecimals: spendDp,
+          precisionSource: spendingPrecisionSource,
+          exchangeRecommendedMinimum: exchangeRecommendedMinimum == null
+            ? null : String(exchangeRecommendedMinimum),
           returnedMinInvestment: initialBounds.minInvestment,
           returnedMaxInvestment: initialBounds.maxInvestment,
         },
@@ -3030,7 +3092,9 @@ async function run() {
           pair: `${base}_${quote}`,
           quoteCurrency: quote,
           marginCurrency: isCoinMargined ? quote : "USDT/USDC quote margin",
-          source: "pair-specific futuresGrid/checkParams precision error",
+          source: spendingPrecisionSource,
+          exchangeRecommendedMinimum: exchangeRecommendedMinimum == null
+            ? null : String(exchangeRecommendedMinimum),
           originalInvestment: precisionRejectedInvestment,
           normalizedInvestment: investment,
           maxDecimals: spendDp,
@@ -3123,7 +3187,9 @@ async function run() {
         investment = precisionRejectedInvestment;
         requestedInvestment = toNum(investment);
         leverageFallback.requestedInvestment = investment;
-        leverageFallback.precisionFallbackCheckParamsMaxDecimals = spendDp;
+        leverageFallback.precisionFallbackCheckParamsMaxDecimals = parsedSpendDp;
+      leverageFallback.precisionFallbackSelectedMaxDecimals = spendDp;
+      leverageFallback.precisionFallbackSource = spendingPrecisionSource;
         if (cloneBatch) {
           cloneBatch = {
             ...cloneBatch,
@@ -3164,7 +3230,7 @@ async function run() {
         if (!isQuotePrecisionError(String(checkRaw?.message || ""))) break;
       }
     }
-    if (checkRaw && checkRaw.result === false && !precisionOnlyCreateFallback) {
+    if (checkRaw && checkRaw.result === false) {
       const reason = exchangeReason(checkRaw);
       const minInvestmentRaw =
         checkRaw.data?.min_investment ?? checkRaw.data?.minInvestment;
