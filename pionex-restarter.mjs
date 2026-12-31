@@ -1627,6 +1627,19 @@ function selfTest() {
   if (parseSpendingPrecision("quote_investment not match spending precision: max 2 decimal places") !== 2) {
     throw new Error("self-test parseSpendingPrecision failed");
   }
+  if (!isSpendingPrecisionError("quote_investment not match spending precision")) {
+    throw new Error("self-test spending precision error recognition failed");
+  }
+  if (isSpendingPrecisionError("top price not match quote precision")) {
+    throw new Error("self-test must not treat grid price precision as investment precision");
+  }
+  if (decimalPlacesFromExchangeAmount("0.0000202") !== 7 ||
+      decimalPlacesFromExchangeAmount("2.5000") !== 4 ||
+      decimalPlacesFromExchangeAmount("1.2e-7") !== 8 ||
+      decimalPlacesFromExchangeAmount("1e-9") !== null ||
+      decimalPlacesFromExchangeAmount("not-a-number") !== null) {
+    throw new Error("self-test exchange minimum investment precision fallback failed");
+  }
 
   // Regression: the live SOL.PERP_BTC run had seven quote decimals and enough
   // BTC for the minimum, but the old two-decimal default reduced the request to 0.
@@ -3014,7 +3027,11 @@ async function run() {
   if (checkRaw && checkRaw.result === false) {
     const msg = String(checkRaw.message || "");
     const minInv = toNum(checkRaw.data?.min_investment ?? checkRaw.data?.minInvestment);
-    if (minInv != null && minInv > toNum(investment)) {
+    if (
+      /less than min investment/i.test(msg) &&
+      minInv != null &&
+      minInv > toNum(investment)
+    ) {
       const reason = exchangeReason(checkRaw);
       return {
         message: reason
@@ -3121,7 +3138,7 @@ async function run() {
         leverageFallback.investmentCap.finalInvestment = investment;
       }
 
-      if (!precisionOnlyCreateFallback && cloneBatch) {
+      if (cloneBatch) {
         const precisionPlan = planFuturesGridCloneBatch({
           availableInvestment: freeNum,
           maximumInvestment: cloneBatch.maximumInvestment,
