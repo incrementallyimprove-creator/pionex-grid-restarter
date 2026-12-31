@@ -42,7 +42,7 @@ export function sanitizeExchangeFeedback(response) {
     .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email redacted]")
     .replace(/\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b/gi, "[ID redacted]")
     .replace(/\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b/g, "[IP redacted]")
-    .replace(/\b[A-Z0-9]{2,}(?:[_/-][A-Z0-9]{2,})+\b/gi, "[trading pair redacted]")
+    .replace(/\b[A-Z0-9]{2,}(?:[_/-][A-Z0-9]{2,})+\b/g, "[trading pair redacted]")
     .replace(/\b\d+(?:\.\d+)?(?:e[+-]?\d+)?\b/gi, "[number redacted]")
     .replace(/[\x60<>]/g, "");
 
