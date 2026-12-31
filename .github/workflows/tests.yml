@@ -29,6 +29,7 @@ jobs:
         run: |
           node --check pionex-restarter.mjs
           node --check pionex-public-feedback.mjs
+          node --check pionex-diagnostics.mjs
           node --check pionex-bot-orders.mjs
           node --check settlement-accounting.mjs
           node --check hv-gate.mjs
@@ -46,6 +47,8 @@ jobs:
         run: node pionex-restarter.mjs --self-test
       - name: Public exchange feedback redaction tests
         run: node pionex-public-feedback.mjs --self-test
+      - name: Structured diagnostic redaction tests
+        run: node pionex-diagnostics.mjs --self-test
       - name: Bot-order regression tests
         run: node pionex-bot-orders.test.mjs
       - name: Settlement accounting regression tests
