@@ -2,7 +2,6 @@ name: Pionex grid restarter — CRON (LIVE)
 
 permissions:
   contents: read
-  actions: read
 
 on:
   # Compatibility entry point for the existing external cron-job.org dispatch.
@@ -39,9 +38,7 @@ jobs:
           node pionex-account-config.test.mjs
           node investment-cap.test.mjs
           node --check clone-batch-planner.mjs
-          node --check github-run-safety.mjs
           node clone-batch-planner.test.mjs
-          node github-run-safety.test.mjs
           node pionex-account-enabled.test.mjs
           node workflow-safety.test.mjs
 
