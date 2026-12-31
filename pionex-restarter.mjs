@@ -3369,11 +3369,18 @@ async function run() {
       // batch immediately; never retry or submit another clone after ambiguity.
       raw = await signedPost("/api/v1/bot/orders/futuresGrid/create", createBody);
     } catch (error) {
-      const errorPayload = error?.response?.data || {
-        message: error?.message || String(error),
-        status: error?.status ?? null,
-        outcome: "unknown_after_create_request",
-      };
+      const responseData = error?.response?.data;
+      const errorPayload = responseData && typeof responseData === "object"
+        ? {
+            ...responseData,
+            status: error?.status ?? responseData.status ?? null,
+            outcome: "unknown_after_create_request",
+          }
+        : {
+            message: error?.message || String(error),
+            status: error?.status ?? null,
+            outcome: "unknown_after_create_request",
+          };
       return {
         message: "CREATE OUTCOME UNKNOWN — request may have reached Pionex; remaining clone creates stopped and automatic retry is disabled",
         pair: `${base}_${quote}`,
