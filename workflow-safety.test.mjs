@@ -104,6 +104,12 @@ assert.doesNotMatch(accountWorkflow, /tee hv-gate-result\.txt|cat hv-gate-result
   "the reusable workflow must not print detailed HV diagnostics to public logs");
 assert.doesNotMatch(accountWorkflow, /actions\/upload-artifact|cat run-result\.txt|Upload run result/i,
   "full account-specific live output must not be uploaded or printed in public logs");
+assert.match(accountWorkflow, /node pionex-public-feedback\.mjs run-result\.txt/,
+  "the public summary may expose only the dedicated sanitized exchange-feedback projection");
+assert.match(accountWorkflow, /Raw exchange responses, balances, investment amounts, order IDs and detailed account data are withheld/,
+  "raw exchange payloads and sensitive account fields must remain private");
+assert.doesNotMatch(accountWorkflow, /grep[^\\n]*run-result\.txt[^\\n]*(?:message|error)|cat run-result\.txt/i,
+  "the public workflow must not print raw exchange messages or account output");
 
 const credentialTests = readFileSync("pionex-account-config.test.mjs", "utf8");
 for (const caseName of ["both values missing", "key without its secret", "secret without its key", "whitespace-only values", "same API key as enabled peer 1", "second peer is checked too", "disabled peer's duplicate key"]) {
