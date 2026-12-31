@@ -30,8 +30,8 @@ function sanitize(value) {
   s = s.replace(/\bmax\s+\d+\s+decimal\s+places?\b/gi, m => {
     const k = "__P" + precision.length + "__"; precision.push(m); return k;
   });
-  s = s.replace(/(?:api[_ -]?(?:key|secret)|authorization|bearer|access[_ -]?token)\\s*[:=]\\s*[^\\s,;]+/gi, "[credential redacted]")
-    .replace(/\\b[A-Za-z0-9_-]{32,}\\b/g, "[token-like value redacted]")
+  s = s.replace(/(?:api[_ -]?(?:key|secret)|authorization|bearer|access[_ -]?token)\s*[:=]\s*[^\s,;]+/gi, "[credential redacted]")
+    .replace(/\b[A-Za-z0-9_-]{32,}\b/g, "[token-like value redacted]")
   s = s.replace(/https?:\/\/\S+/gi, "[URL redacted]")
     .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email redacted]")
     .replace(/\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b/gi, "[ID redacted]")
