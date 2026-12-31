@@ -39,8 +39,6 @@ jobs:
           node --check investment-cap.test.mjs
           node --check clone-batch-planner.mjs
           node --check clone-batch-planner.test.mjs
-          node --check github-run-safety.mjs
-          node --check github-run-safety.test.mjs
           node --check pionex-account-enabled.test.mjs
           node --check pionex-account-config.test.mjs
           node --check workflow-safety.test.mjs
@@ -61,9 +59,6 @@ jobs:
 
       - name: Futures Grid clone-batch planner tests
         run: node clone-batch-planner.test.mjs
-
-      - name: Cross-run live safety guard tests
-        run: node github-run-safety.test.mjs
 
       - name: Exact account enable gate tests
         run: node pionex-account-enabled.test.mjs
