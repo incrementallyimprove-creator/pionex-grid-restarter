@@ -150,6 +150,19 @@ jobs:
           fi
           exit "$EXIT"
 
+      - name: Capture durable sanitized diagnostics
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          if node pionex-diagnostics.mjs run-result.txt diagnostics; then
+            cat diagnostics/account-diagnostic-summary.txt >> "$GITHUB_STEP_SUMMARY"
+          else
+            mkdir -p diagnostics
+            printf '%s\n' '{"schemaVersion":1,"outcome":"DIAGNOSTICS_UNAVAILABLE","structuredPayloadParsed":false,"exchangeResponseCaptured":false}' > diagnostics/account-diagnostic.json
+            echo "**Diagnostic outcome:** DIAGNOSTICS_UNAVAILABLE — diagnostic capture step failed." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Job summary
         if: always()
         env:
