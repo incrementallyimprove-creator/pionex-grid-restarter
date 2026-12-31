@@ -151,6 +151,8 @@ for (const secretName of ["PIONEX_API_KEY_0", "PIONEX_API_SECRET_0", "PIONEX_ACC
 const testsWorkflow = workflowText.get("tests.yml");
 assert.match(testsWorkflow, /node pionex-account-config\.test\.mjs/,
   "the tests-only workflow must run account credential configuration tests");
+assert.match(testsWorkflow, /node pionex-diagnostics\.mjs --self-test/,
+  "the tests-only workflow must run the structured diagnostic redaction tests");
 assert.match(testsWorkflow, /node --check investment-cap\.mjs/,
   "the tests-only workflow must syntax-check the investment cap helper");
 assert.match(testsWorkflow, /node --check clone-batch-planner\.mjs/,
