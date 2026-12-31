@@ -189,7 +189,7 @@ jobs:
               elif grep -qE '^[[:space:]]{2}"message":[[:space:]]*"PARTIAL BOT BATCH CREATED' run-result.txt; then
                 echo "**Result:** Only part of the planned clone batch was created. Reconcile Pionex running and recent finished orders before any retry."
               elif grep -qE '^[[:space:]]{2}"message":[[:space:]]*"CREATE OUTCOME UNKNOWN' run-result.txt; then
-                echo "**Result:** Create outcome is ambiguous; no automatic retry was made. Reconcile Pionex orders before any retry."
+                echo "**Result:** Pionex create outcome is unconfirmed. The request may have reached the exchange, but the response did not establish whether an order was accepted. No automatic retry was made to prevent duplicate bots. Check both running and recently finished Futures Grid orders before any retry; the sanitized transport/API feedback is shown below when available."
               elif grep -qi 'no longer available for U.S. IP' run-result.txt; then
                 echo "**Result:** Pionex rejected this market because the request came from a U.S. IP. The current hosted runner was provisioned in AWS us-west-2; use only an approved non-U.S. egress runner before retrying."
               else
