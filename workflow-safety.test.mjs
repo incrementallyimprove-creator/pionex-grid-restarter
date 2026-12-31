@@ -102,8 +102,29 @@ assert.match(accountWorkflow, /node hv-gate\.mjs > hv-gate-result\.txt 2>&1/,
   "detailed account-specific HV diagnostics must stay on the ephemeral runner");
 assert.doesNotMatch(accountWorkflow, /tee hv-gate-result\.txt|cat hv-gate-result\.txt/,
   "the reusable workflow must not print detailed HV diagnostics to public logs");
-assert.doesNotMatch(accountWorkflow, /actions\/upload-artifact|cat run-result\.txt|Upload run result/i,
-  "full account-specific live output must not be uploaded or printed in public logs");
+const diagnosticSource = readFileSync("pionex-diagnostics.mjs", "utf8");
+const artifactStep = accountWorkflow.match(
+  /- name: Retain sanitized diagnostic artifact[\\s\\S]*?(?=\\n      - name:|\\n\\s*$)/,
+);
+assert.ok(artifactStep, "the account workflow must retain a short-lived diagnostic artifact");
+assert.match(artifactStep[0], /uses: actions\\/upload-artifact@/,
+  "the diagnostic artifact must use the official artifact upload action");
+assert.match(artifactStep[0], /path: diagnostics\\/account-diagnostic\\.\\*/,
+  "only the sanitized diagnostic JSON and text summary may be uploaded");
+assert.doesNotMatch(artifactStep[0], /path:[^\\n]*(?:run-result\\.txt|hv-gate-result\\.txt)/i,
+  "raw exchange and detailed HV runner output must never be uploaded");
+assert.match(artifactStep[0], /retention-days: 1/,
+  "diagnostic artifacts must expire after one day");
+assert.match(diagnosticSource, /function sanitize\\(/,
+  "diagnostic feedback must pass through the dedicated sanitizer");
+assert.match(diagnosticSource, /feedback: feedback \\|\\| null/,
+  "the durable diagnostic must store only the sanitized feedback projection");
+assert.match(diagnosticSource, /writeFileSync\\(outDir \\+ "\\/account-diagnostic\\.json"/,
+  "the JSON artifact must be generated from the sanitized diagnostic object");
+assert.match(diagnosticSource, /writeFileSync\\(outDir \\+ "\\/account-diagnostic-summary\\.txt"/,
+  "the text artifact must be generated from the sanitized summary");
+assert.doesNotMatch(accountWorkflow, /cat run-result\\.txt|Upload run result/i,
+  "raw account-specific exchange output must not be printed or uploaded");
 assert.match(accountWorkflow, /node pionex-public-feedback\.mjs run-result\.txt/,
   "the public summary may expose only the dedicated sanitized exchange-feedback projection");
 assert.match(accountWorkflow, /Raw exchange responses, balances, investment amounts, order IDs and detailed account data are withheld/,
