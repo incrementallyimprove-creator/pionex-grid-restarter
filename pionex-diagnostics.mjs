@@ -56,12 +56,15 @@ const response = create && typeof create === "object" ? create :
   payload?.error && typeof payload.error === "object" ? payload.error : null;
 
 let outcome = "DIAGNOSTICS_UNAVAILABLE";
-if (!sourcePresent) outcome = "DIAGNOSTICS_UNAVAILABLE";
+const gateBlocked = process.env.ACCOUNT_ENABLED !== "true" ||
+  process.env.ACCOUNT_CONFIGURED !== "true" || process.env.HV_ALLOWED !== "true";
+if (!sourcePresent && gateBlocked) outcome = "BLOCKED_BEFORE_REQUEST";
+else if (!sourcePresent) outcome = "DIAGNOSTICS_UNAVAILABLE";
 else if (/CREATE OUTCOME UNKNOWN/i.test(message)) outcome = "OUTCOME_UNKNOWN";
 else if (/BOT CREATED\s*\(/i.test(message)) outcome = "CONFIRMED_CREATED";
 else if (/CREATE FAILED|Pionex rejected|checkParams failed|BOT_INVALID_ARGUMENT/i.test(message) ||
          response?.result === false) outcome = "CONFIRMED_REJECTED";
-else if (/skip|blocked|nothing to restart|already running|not profitable|safety gate/i.test(message)) outcome = "BLOCKED_BEFORE_REQUEST";
+else if (/Could not verify|skip|blocked|nothing to restart|already running|not profitable|safety gate/i.test(message)) outcome = "BLOCKED_BEFORE_REQUEST";
 else if (!payload) outcome = "DIAGNOSTICS_UNAVAILABLE";
 
 const responseCaptured = !!(response && (response.message || response.code || response.result !== undefined));
@@ -77,6 +80,11 @@ const diagnostic = {
   capturedAt: now,
   sourceFilePresent: sourcePresent,
   sourceReadError: readError || null,
+  preRequestGate: {
+    accountEnabled: process.env.ACCOUNT_ENABLED === "true",
+    credentialsConfigured: process.env.ACCOUNT_CONFIGURED === "true",
+    hvGateAllowed: process.env.HV_ALLOWED === "true"
+  },
   structuredPayloadParsed: !!payload,
   exchangeResponseCaptured: responseCaptured,
   httpStatus: Number.isInteger(response?.status) ? response.status : null,
