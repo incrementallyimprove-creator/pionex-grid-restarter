@@ -120,7 +120,7 @@ if (process.argv.includes("--self-test")) {
       transportFeedback.includes("BTC_USDT") ||
       transportFeedback.includes("0.123456") ||
       transportFeedback.includes("20000")) {
-    throw new Error("ambiguous create transport feedback self-test failed");
+    throw new Error("ambiguous create transport feedback self-test failed: " + JSON.stringify(transportFeedback));
   }
   console.log("public exchange feedback redaction self-test ok");
 } else if (process.argv[2]) {
