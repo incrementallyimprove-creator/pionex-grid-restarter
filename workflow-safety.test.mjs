@@ -304,7 +304,6 @@ assert.match(accountConfigSource, /PIONEX_PEER_/,
 assert.match(live, /PIONEX_ACCOUNT_ENABLED_1/,
   "the third account enable secret must be passed into the live workflow");
 const clonePlannerSource = readFileSync("clone-batch-planner.mjs", "utf8");
-const githubRunSafetySource = readFileSync("github-run-safety.mjs", "utf8");
 assert.match(restarterSource, /futuresGridPairBotLimit/,
   "the restarter must derive the Pionex pair-specific clone ceiling");
 assert.match(restarterSource, /planFuturesGridCloneBatch/,
@@ -377,20 +376,16 @@ assert.match(clonePlannerSource, /return NO_PAIR_COUNT_LIMIT\.has\(pair\) \? nul
   "other pair markets must retain the conservative five-bot pair cap");
 assert.match(clonePlannerSource, /bufferBps/,
   "the 10% buffer must be a parameterized exact-decimal planner rule");
-assert.match(githubRunSafetySource, /https:\/\/api\.github\.com/,
-  "the cross-run guard must use GitHub's API, not an arbitrary host");
-assert.match(githubRunSafetySource, /per_page",\s*"100"/,
-  "the cross-run guard must inspect up to 100 recent runs");
-assert.match(githubRunSafetySource, /malformed workflow run/,
-  "the cross-run guard must fail closed on malformed history entries");
-assert.match(githubRunSafetySource, /method:\s*"GET"/,
-  "the cross-run guard must be read-only");
-assert.doesNotMatch(githubRunSafetySource, /method:\s*"(?:POST|PATCH|PUT|DELETE)"/,
-  "the cross-run guard must never mutate GitHub state");
-assert.match(accountWorkflow, /actions:\s*read/,
-  "the reusable live runner must receive only read access to workflow history");
-assert.match(accountWorkflow, /GITHUB_TOKEN:\s*\$\{\{\s*github\.token\s*\}\}/,
-  "the live restarter must receive the scoped workflow-history token");
+assert.doesNotMatch(restarterSource, /inspectRecentLiveRunFailures|github-run-safety/,
+  "the live restarter must not be blocked by cross-run workflow history");
+assert.match(restarterSource, /Already running — skip \(restart-only mode\)/,
+  "the live Pionex running-bot check remains the primary duplicate guard");
+assert.match(live, /concurrency:[\s\S]*?cancel-in-progress:\s*false/,
+  "serialized workflow execution must remain enabled");
+assert.match(accountWorkflow, /pionex-diagnostics\.mjs run-result\.txt diagnostics hv-gate-result\.txt/,
+  "temporary diagnostics must include both restarter and HV-gate output");
+assert.match(accountWorkflow, /retention-days:\s*1/,
+  "diagnostic artifacts must expire after one day");
 assert.match(accountWorkflow, /timeout-minutes:\s*180/,
   "the account runner must allow a full multi-clone batch to finish");
 assert.match(accountWorkflow, /PARTIAL BOT BATCH CREATED/,
