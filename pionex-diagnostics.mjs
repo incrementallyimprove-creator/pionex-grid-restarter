@@ -81,7 +81,7 @@ const response = findResponse(payload);
 const message = String(payload?.message || "");
 const apiMessage = response ? sanitize(response.message ?? response.msg ?? response.errorMsg ?? "") : "";
 const apiCode = safeCode(response?.code ?? response?.errorCode ?? response?.error_code);
-const httpStatusRaw = response?.status ?? response?.statusCode ?? response?.httpStatus;
+const httpStatusRaw = response?.status ?? response?.statusCode ?? response?.httpStatus ?? payload?.status;
 const httpStatus = Number.isInteger(Number(httpStatusRaw)) && Number(httpStatusRaw) >= 100 &&
   Number(httpStatusRaw) <= 599 ? Number(httpStatusRaw) : null;
 const responseCaptured = !!(response && (apiMessage || apiCode || httpStatus != null || response.result !== undefined));
