@@ -78,8 +78,8 @@ function configured(value, type) {
 }
 
 async function main() {
-  const running = await fetchBotOrders(BOT_ORDER_STATUS.RUNNING, signedGet, { maxPages: 100 });
-  const finished = await fetchBotOrders(BOT_ORDER_STATUS.FINISHED, signedGet, { maxPages: 3 });
+  const running = await fetchBotOrders(BOT_ORDER_STATUS.RUNNING, (method, path, query, body) => request(method, path, query, body), { maxPages: 100 });
+  const finished = await fetchBotOrders(BOT_ORDER_STATUS.FINISHED, (method, path, query, body) => request(method, path, query, body), { maxPages: 3 });
   if (running.hasMore) throw new Error("Running-order pagination incomplete; refusing a complete-inventory claim");
   if (finished.hasMore && finished.newestFirst !== true) {
     throw new Error("Finished-order ordering not verified; refusing a recent-history claim");
