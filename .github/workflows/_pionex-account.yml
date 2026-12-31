@@ -229,10 +229,17 @@ jobs:
               fi
 
               echo ""
-              echo "Detailed account-specific exchange responses are withheld from public logs."
+              echo "Raw account-specific exchange responses and trading data are withheld from public logs."
+            fi
+
+            if [ -f run-result.txt ]; then
+              EXCHANGE_FEEDBACK="$(node pionex-public-feedback.mjs run-result.txt)"
+              if [ -n "$EXCHANGE_FEEDBACK" ]; then
+                printf '%s\\n' "- **Pionex feedback (redacted):** $EXCHANGE_FEEDBACK"
+              fi
             fi
 
             echo ""
-            echo "API values and detailed account-specific trading data are not included in the public summary."
+            echo "Raw exchange responses, balances, investment amounts, order IDs and detailed account data are withheld. Only sanitized exchange feedback is shown when available."
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
