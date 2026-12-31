@@ -153,6 +153,10 @@ jobs:
       - name: Capture durable sanitized diagnostics
         if: always()
         continue-on-error: true
+        env:
+          ACCOUNT_ENABLED: ${{ steps.account_enabled.outputs.enabled }}
+          ACCOUNT_CONFIGURED: ${{ steps.credentials.outputs.configured }}
+          HV_ALLOWED: ${{ steps.hv_gate.outputs.allowed }}
         shell: bash
         run: |
           if node pionex-diagnostics.mjs run-result.txt diagnostics; then
