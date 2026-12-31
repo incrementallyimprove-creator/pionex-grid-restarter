@@ -1,0 +1,80 @@
+name: Pionex read-only three-account diagnostic
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "pionex-readonly-diagnostic.mjs"
+      - ".github/workflows/pionex-readonly-diagnostic.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pionex-readonly-three-account-diagnostic
+  cancel-in-progress: false
+
+jobs:
+  account_1:
+    name: Read-only diagnostic — Account 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: "22"
+      - name: Syntax check
+        run: node --check pionex-readonly-diagnostic.mjs
+      - name: Inspect Account 1 (GET requests only)
+        env:
+          ACCOUNT_LABEL: "Account 1"
+          PIONEX_ACCOUNT_ENABLED: ${{ secrets.PIONEX_ACCOUNT_ENABLED }}
+          PIONEX_API_KEY: ${{ secrets.PIONEX_API_KEY }}
+          PIONEX_API_SECRET: ${{ secrets.PIONEX_API_SECRET }}
+        run: node pionex-readonly-diagnostic.mjs
+
+  account_2:
+    name: Read-only diagnostic — Account 2
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: "22"
+      - name: Syntax check
+        run: node --check pionex-readonly-diagnostic.mjs
+      - name: Inspect Account 2 (GET requests only)
+        env:
+          ACCOUNT_LABEL: "Account 2"
+          PIONEX_ACCOUNT_ENABLED: ${{ secrets.PIONEX_ACCOUNT_ENABLED_0 }}
+          PIONEX_API_KEY: ${{ secrets.PIONEX_API_KEY_0 }}
+          PIONEX_API_SECRET: ${{ secrets.PIONEX_API_SECRET_0 }}
+        run: node pionex-readonly-diagnostic.mjs
+
+  account_3:
+    name: Read-only diagnostic — Account 3
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: "22"
+      - name: Syntax check
+        run: node --check pionex-readonly-diagnostic.mjs
+      - name: Inspect Account 3 (GET requests only)
+        env:
+          ACCOUNT_LABEL: "Account 3"
+          PIONEX_ACCOUNT_ENABLED: ${{ secrets.PIONEX_ACCOUNT_ENABLED_1 }}
+          PIONEX_API_KEY: ${{ secrets.PIONEX_API_KEY_1 }}
+          PIONEX_API_SECRET: ${{ secrets.PIONEX_API_SECRET_1 }}
+        run: node pionex-readonly-diagnostic.mjs
