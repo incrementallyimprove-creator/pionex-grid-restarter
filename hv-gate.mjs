@@ -318,6 +318,10 @@ async function main() {
 main()
   .then((code) => process.exit(code))
   .catch((err) => {
-    console.error(`HV_GATE=BLOCK reason=error message=${err?.message || err}`);
+    const data = err?.response?.data;
+    const apiCode = data?.code ?? data?.errorCode ?? data?.error_code ?? "unknown";
+    const apiMessage = data?.message ?? data?.msg ?? err?.message ?? String(err);
+    const httpStatus = err?.status ?? data?.status ?? "unknown";
+    console.error(`HV_GATE=BLOCK reason=error httpStatus=${httpStatus} apiCode=${apiCode} apiMessage=${apiMessage}`);
     process.exit(10);
   });
