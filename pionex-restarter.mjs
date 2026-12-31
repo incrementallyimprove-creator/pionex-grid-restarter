@@ -3,7 +3,6 @@ import { pionexFetch } from "./pionex-account-enabled.mjs";
 import { decideProfitability, evaluateSettlement } from "./settlement-accounting.mjs";
 import { resolveInvestmentLimit } from "./investment-cap.mjs";
 import { futuresGridPairBotLimit, planFuturesGridCloneBatch } from "./clone-batch-planner.mjs";
-import { inspectRecentLiveRunFailures } from "./github-run-safety.mjs";
 
 // Pionex futures-grid restarter — GitHub Actions / Node 22
 //
@@ -2377,30 +2376,6 @@ function exchangeReason(...responses) {
 }
 
 async function run() {
-  if (process.env.GITHUB_ACTIONS === "true") {
-    let liveRunSafety;
-    try {
-      liveRunSafety = await inspectRecentLiveRunFailures({
-        repository: process.env.GITHUB_REPOSITORY,
-        token: process.env.GITHUB_TOKEN,
-        currentRunId: process.env.GITHUB_RUN_ID,
-      });
-    } catch (error) {
-      return {
-        message: "GitHub live-run history safety check failed — skip create",
-        safetyCheckError: error?.message || String(error),
-      };
-    }
-    if (liveRunSafety.blocked) {
-      return {
-        message: "Recent failed live workflow run is inside the reconciliation cooldown — skip create",
-        previousConclusion: liveRunSafety.previousConclusion,
-        ageMs: liveRunSafety.ageMs ?? null,
-        cooldownMs: liveRunSafety.cooldownMs ?? null,
-      };
-    }
-  }
-
   const runningResult = await fetchBotOrders(BOT_ORDER_STATUS.RUNNING, pionex);
   const runningAll = runningResult.orders;
   console.log("BOT_ORDERS status=running pages=" + runningResult.pages + " futures_grid=" + runningAll.length + " hasMore=" + runningResult.hasMore);
