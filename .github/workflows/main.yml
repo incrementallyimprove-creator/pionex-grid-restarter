@@ -32,6 +32,7 @@ jobs:
       - name: Self-test and regression suite
         run: |
           node pionex-restarter.mjs --self-test
+          node pionex-public-feedback.mjs --self-test
           node pionex-bot-orders.test.mjs
           node settlement-accounting.test.mjs
           node pionex-account-config.test.mjs
