@@ -25,7 +25,6 @@ on:
 
 permissions:
   contents: read
-  actions: read
 
 env:
   HV_THRESHOLD: "21"
@@ -130,7 +129,6 @@ jobs:
           PIONEX_API_SECRET: ${{ secrets.PIONEX_API_SECRET }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
-          GITHUB_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -o pipefail
@@ -159,7 +157,7 @@ jobs:
           HV_ALLOWED: ${{ steps.hv_gate.outputs.allowed }}
         shell: bash
         run: |
-          if node pionex-diagnostics.mjs run-result.txt diagnostics; then
+          if node pionex-diagnostics.mjs run-result.txt diagnostics hv-gate-result.txt; then
             cat diagnostics/account-diagnostic-summary.txt >> "$GITHUB_STEP_SUMMARY"
           else
             mkdir -p diagnostics
@@ -250,7 +248,7 @@ jobs:
             fi
 
             if [ -f run-result.txt ]; then
-              EXCHANGE_FEEDBACK="$(node pionex-public-feedback.mjs run-result.txt)"
+              EXCHANGE_FEEDBACK="$(node pionex-public-feedback.mjs run-result.txt hv-gate-result.txt)"
               if [ -n "$EXCHANGE_FEEDBACK" ]; then
                 printf '%s\n' "- **Pionex feedback (redacted):** $EXCHANGE_FEEDBACK"
               elif [ "$RESTARTER_OUTCOME" != "success" ]; then
@@ -259,7 +257,7 @@ jobs:
             fi
 
             echo ""
-            echo "Raw exchange responses, balances, investment amounts, order IDs and detailed account data are withheld. Only sanitized exchange feedback is shown when available."
+            echo "Temporary diagnostic artifact: sanitized API/transport status, error code/message, request stage, and HV-gate feedback; expires after 1 day. Credentials, signatures, balances, investment values, order IDs, and raw responses are excluded."
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
 
