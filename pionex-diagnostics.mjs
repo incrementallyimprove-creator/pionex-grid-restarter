@@ -68,9 +68,14 @@ function findResponse(payload) {
 const runFile = readOptional(input);
 const hvFile = readOptional(hvInput);
 const payload = runFile.present ? extractPayload(runFile.text) : null;
-const hvSignals = hvFile.text.split(/\r?\n/).filter(line =>
+const hvLines = hvFile.text.split(/\r?\n/);
+const hvErrorLine = hvLines.find(line => /^HV_GATE=BLOCK reason=error/.test(line.trim())) || "";
+const hvSignals = hvLines.filter(line =>
   /^(HV_GATE=|HV_GATE_MODE=|BOT_ORDERS status=)/.test(line.trim())
 ).slice(-8).map(line => sanitize(line, 240));
+const hvHttpMatch = hvErrorLine.match(/\bhttpStatus=(\d{3})\b/i);
+const hvCodeMatch = hvErrorLine.match(/\bapiCode=([A-Za-z0-9_.-]{1,64})/i);
+const hvMessageMatch = hvErrorLine.match(/\bapiMessage=(.*)$/i);
 
 const response = findResponse(payload);
 const message = String(payload?.message || "");
@@ -129,6 +134,9 @@ const diagnostic = {
   hvGate: {
     outputPresent: hvFile.present,
     readError: hvFile.error,
+    httpStatus: hvHttpMatch ? Number(hvHttpMatch[1]) : null,
+    apiErrorCode: hvCodeMatch ? hvCodeMatch[1] : null,
+    apiMessage: hvMessageMatch ? sanitize(hvMessageMatch[1], 500) : null,
     signals: hvSignals
   },
   source: {
@@ -154,6 +162,9 @@ writeFileSync(outDir + "/account-diagnostic-summary.txt",
   "API error code: " + (apiCode || "unavailable") + "\n" +
   "API message: " + (apiMessage || "unavailable") + "\n" +
   "Transport error: " + (transportError || "unavailable") + "\n" +
+  "HV HTTP status: " + (hvHttpMatch ? hvHttpMatch[1] : "unavailable") + "\n" +
+  "HV API error code: " + (hvCodeMatch ? hvCodeMatch[1] : "unavailable") + "\n" +
+  "HV API message: " + (hvMessageMatch ? sanitize(hvMessageMatch[1], 500) : "unavailable") + "\n" +
   (hvSignals.length ? "HV gate signals:\n" + hvSignals.join("\n") + "\n" : "") +
   (diagnostic.note ? "Note: " + diagnostic.note + "\n" : ""));
 console.log("Diagnostic outcome: " + outcome);
