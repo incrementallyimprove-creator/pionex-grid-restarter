@@ -236,6 +236,8 @@ jobs:
               EXCHANGE_FEEDBACK="$(node pionex-public-feedback.mjs run-result.txt)"
               if [ -n "$EXCHANGE_FEEDBACK" ]; then
                 printf '%s\n' "- **Pionex feedback (redacted):** $EXCHANGE_FEEDBACK"
+              elif [ "$RESTARTER_OUTCOME" != "success" ]; then
+                echo "- **Pionex feedback:** No exchange response could be safely extracted from the private runner output; the failure is not being presented as a confirmed Pionex rejection."
               fi
             fi
 
