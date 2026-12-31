@@ -74,9 +74,12 @@ export function publicExchangeFeedbackFromRunnerOutput(source) {
   const response = selectResponse(payload);
   const failed = response && (response.result === false || response === payload.error ||
     /CREATE OUTCOME UNKNOWN/i.test(String(payload.message || "")));
-  if (!failed) return "";
   const stage = payload.createResult ? "Create request" : payload.checkResult ? "checkParams" : "Pionex API";
-  return formatResponse(response, stage) || sanitizeMessage(payload.message);
+  if (failed) return formatResponse(response, stage) || sanitizeMessage(payload.message);
+  if (typeof payload.error === "string" && payload.error.trim()) {
+    return "Runner/transport error — " + sanitizeMessage(payload.error);
+  }
+  return "";
 }
 export function publicHvGateFeedback(source) {
   const lines = String(source ?? "").split(/\r?\n/);
