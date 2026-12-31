@@ -23,25 +23,25 @@ function extractJsonObject(source) {
 }
 
 function sanitizeMessage(value, limit = 500) {
-  let message = String(value ?? "").replace(/[\\r\\n\\t]+/g, " ").trim();
+  let message = String(value ?? "").replace(/[\r\n\t]+/g, " ").trim();
   const precision = [];
-  message = message.replace(/\\bmax\\s+\\d+\\s+decimal\\s+places?\\b/gi, match => {
+  message = message.replace(/\bmax\s+\d+\s+decimal\s+places?\b/gi, match => {
     const token = "__PRECISION_" + precision.length + "__";
     precision.push(match);
     return token;
   });
   message = message
-    .replace(/(?:api[_ -]?(?:key|secret)|authorization|bearer|access[_ -]?token|signature)\\s*[:=]\\s*[^\\s,;]+/gi, "[credential redacted]")
-    .replace(/\\b[A-Za-z0-9_-]{32,}\\b/g, "[token-like value redacted]")
-    .replace(/https?:\\/\\/\\S+/gi, "[URL redacted]")
-    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/gi, "[email redacted]")
-    .replace(/\\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\\b/gi, "[ID redacted]")
-    .replace(/\\b(?:[0-9]{1,3}\\.){3}[0-9]{1,3}\\b/g, "[IP redacted]")
-    .replace(/\\b[A-Z0-9]{2,}(?:[_/-][A-Z0-9]{2,})+\\b/g, "[trading pair redacted]")
-    .replace(/\\b\\d+(?:\\.\\d+)?(?:e[+-]?\\d+)?\\b/gi, "[value redacted]")
-    .replace(/[\\x60<>]/g, "");
-  message = message.replace(/__PRECISION_(\\d+)__/g, (_, index) => precision[Number(index)] ?? "");
-  return message.replace(/\\s{2,}/g, " ").trim().slice(0, limit);
+    .replace(/(?:api[_ -]?(?:key|secret)|authorization|bearer|access[_ -]?token|signature)\s*[:=]\s*[^\s,;]+/gi, "[credential redacted]")
+    .replace(/\b[A-Za-z0-9_-]{32,}\b/g, "[token-like value redacted]")
+    .replace(/https?:\/\/\S+/gi, "[URL redacted]")
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email redacted]")
+    .replace(/\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b/gi, "[ID redacted]")
+    .replace(/\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b/g, "[IP redacted]")
+    .replace(/\b[A-Z0-9]{2,}(?:[_/-][A-Z0-9]{2,})+\b/g, "[trading pair redacted]")
+    .replace(/\b\d+(?:\.\d+)?(?:e[+-]?\d+)?\b/gi, "[value redacted]")
+    .replace(/[\x60<>]/g, "");
+  message = message.replace(/__PRECISION_(\d+)__/g, (_, index) => precision[Number(index)] ?? "");
+  return message.replace(/\s{2,}/g, " ").trim().slice(0, limit);
 }
 
 function responseCode(response) {
@@ -76,17 +76,16 @@ export function publicExchangeFeedbackFromRunnerOutput(source) {
     /CREATE OUTCOME UNKNOWN/i.test(String(payload.message || "")));
   if (!failed) return "";
   const stage = payload.createResult ? "Create request" : payload.checkResult ? "checkParams" : "Pionex API";
-  const formatted = formatResponse(response, stage);
-  return formatted || sanitizeMessage(payload.message);
+  return formatResponse(response, stage) || sanitizeMessage(payload.message);
 }
 export function publicHvGateFeedback(source) {
-  const lines = String(source ?? "").split(/\\r?\\n/);
+  const lines = String(source ?? "").split(/\r?\n/);
   const selected = lines.filter(line =>
     /^HV_GATE=BLOCK/.test(line.trim()) ||
     /^HV_GATE=PASS/.test(line.trim()) ||
     /^HV_GATE_MODE=/.test(line.trim()) ||
-    /HV_GATE=BLOCK reason=error/.test(line)
-  ).slice(-4);
+    /^BOT_ORDERS status=/.test(line.trim())
+  ).slice(-6);
   return selected.map(line => sanitizeMessage(line, 300)).filter(Boolean).join(" | ");
 }
 
@@ -97,7 +96,7 @@ if (process.argv.includes("--self-test")) {
       result: false, status: 403, code: "BOT_INVALID_ARGUMENT",
       message: "Operation is forbidden, this coin is no longer available for U.S. IP; BTC_USDT amount 0.123456"
     }})
-  ].join("\\n");
+  ].join("\n");
   const feedback = publicExchangeFeedbackFromRunnerOutput(sample);
   if (!feedback.includes("HTTP 403") || !feedback.includes("BOT_INVALID_ARGUMENT") ||
       !feedback.includes("no longer available for U.S. IP") || feedback.includes("0.123456") ||
@@ -109,7 +108,7 @@ if (process.argv.includes("--self-test")) {
   try {
     const source = readFileSync(process.argv[2], "utf8");
     const feedback = publicExchangeFeedbackFromRunnerOutput(source);
-    if (feedback) process.stdout.write(feedback + "\\n");
+    if (feedback) process.stdout.write(feedback + "\n");
   } catch {
     // Missing or malformed private runner output must never leak raw diagnostics.
     process.exitCode = 0;
@@ -117,7 +116,7 @@ if (process.argv.includes("--self-test")) {
   if (process.argv[3]) {
     try {
       const hv = publicHvGateFeedback(readFileSync(process.argv[3], "utf8"));
-      if (hv) process.stdout.write("HV gate — " + hv + "\\n");
+      if (hv) process.stdout.write("HV gate — " + hv + "\n");
     } catch { /* Missing HV output is normal when the gate step was skipped. */ }
   }
 }
