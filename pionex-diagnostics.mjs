@@ -1,8 +1,9 @@
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 
-const input = process.argv[2] || "run-result.txt";
-const outDir = process.argv[3] || "diagnostics";
-const hvInput = process.argv[4] || "hv-gate-result.txt";
+const args = process.argv.slice(2).filter(arg => arg !== "--self-test");
+const input = args[0] || "run-result.txt";
+const outDir = args[1] || "diagnostics";
+const hvInput = args[2] || "hv-gate-result.txt";
 const now = new Date().toISOString();
 
 function extractPayload(source) {
